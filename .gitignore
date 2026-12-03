@@ -1,4 +1,4 @@
 node_modules
 .env
 .env.*
-server/uploads/
+server/uploads/Ai_service/creditcard.csv
