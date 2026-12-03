@@ -1,0 +1,120 @@
+import Video from '../models/Video.js';
+import { aiAnalyzeVideo, aiGenerateQuiz } from './ai.js';
+import path from 'path';
+import { UPLOAD_DIR } from './uploads.js';
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const rand = (a, b) => a + Math.random() * (b - a);
+export const MIN_SEC = 30;
+export const MAX_SEC = 4 * 3600;
+
+export function splitTranscript(text, n) {
+  const sentences = text.replace(/\s+/g, ' ').match(/[^.!?؟۔]+[.!?؟۔]?/g) || [text];
+  const target = sentences.join(' ').length / n;
+  const chunks = [];
+  let cur = '';
+  for (const s of sentences) {
+    cur += s.trim() + ' ';
+    if (cur.length >= target && chunks.length < n - 1) { chunks.push(cur.trim()); cur = ''; }
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
+// سؤال لكل جزء، ووقته عشوائي بعد ما الجزء يخلص (مش في الأول ولا في آخر 15 ثانية)
+export async function buildCheckpoints(video) {
+  const D = video.durationSec;
+  if (!(D >= MIN_SEC)) throw new Error('Video duration is unknown');
+  const n = Math.min(8, Math.max(2, Math.round(D / 240)), Math.floor(video.transcript.length / 150));
+  if (n < 2) throw new Error('Transcript too short for quiz generation');
+  const chunks = splitTranscript(video.transcript, n).filter((c) => c.length >= 40);
+  const N = chunks.length;
+  if (N < 2) throw new Error('Transcript too short for quiz generation');
+  const { questions } = await aiGenerateQuiz({
+    title: video.title, language: video.language,
+    chunks: chunks.map((text, index) => ({ index, text: text.slice(0, 6000) })),
+  });
+  const lo = Math.min(20, D * 0.4);
+  return (questions || [])
+    .filter((q) => Number.isInteger(q.chunk) && q.chunk >= 0 && q.chunk < N && Array.isArray(q.options) && q.options.length === 4 && q.correct_index >= 0 && q.correct_index < 4)
+    .map((q) => {
+      const start = (D * q.chunk) / N;
+      const len = D / N;
+      return {
+        at: Math.round(clamp(rand(start + len * 0.55, start + len * 0.9), lo, D - 15)),
+        from: Math.round(start),
+        question: q.question, options: q.options, correctIndex: q.correct_index, explanation: q.explanation || '',
+      };
+    })
+    .sort((a, b) => a.at - b.at);
+}
+
+// تشابه المحتوى: Jaccard على كلمات النص مقابل الفيديوهات المقبولة
+const words = (t) => new Set(String(t).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 3));
+async function findSimilar(video) {
+  const mine = words(video.transcript);
+  if (mine.size < 30) return [];
+  const others = await Video.find({ _id: { $ne: video._id }, status: 'accepted' }).select('+transcript title').limit(300);
+  return others
+    .map((o) => {
+      const theirs = words(o.transcript || '');
+      let hit = 0;
+      for (const w of mine) if (theirs.has(w)) hit++;
+      return { video: o._id, title: o.title, score: +(hit / (mine.size + theirs.size - hit || 1)).toFixed(2) };
+    })
+    .filter((x) => x.score >= 0.5)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+}
+
+const errText = (e) => String(e?.message || e || 'unknown error').replace(/\s+/g, ' ').slice(0, 220);
+
+// التحليل كله + توليد الأسئلة: دالة واحدة بتحفظ مرة بعد كل مرحلة (من غير سباق على save)
+export async function processVideo(videoId) {
+    let video = await Video.findById(videoId).select('+transcript +filePath');
+  if (!video) return;
+  video.analysis = { status: 'running', at: new Date() };
+  video.aiNotes = 'Analysis running…';
+  await video.save();
+
+  try {
+        const r = await aiAnalyzeVideo({
+      title: video.title, language: video.language,
+      file_path: video.filePath ? path.join(UPLOAD_DIR, path.basename(video.filePath)) : undefined,
+      transcript: video.transcript || undefined,
+      duration_hint: video.durationSec || undefined,
+    });
+    if (r.duration_sec) video.durationSec = r.duration_sec;
+    if (!video.transcript && r.transcript) video.transcript = r.transcript;
+    video.analysis = {
+      status: 'done', at: new Date(),
+      durationSource: r.duration_source, transcriptSource: r.transcript_source,
+      audioOk: r.audio_ok ?? undefined, audioScore: r.audio_score ?? undefined, audioIssues: r.audio_issues || [],
+      detectedLanguage: r.detected_language || undefined,
+      subject: r.subject, level: r.level, summary: r.summary,
+      flags: [...(r.flags || []), ...(r.educational === false ? ['Does not look educational'] : [])],
+      warnings: r.warnings || [],
+      similar: await findSimilar(video).catch(() => []),
+    };
+    video.aiNotes = 'Analysis done';
+  } catch (e) {
+    console.error('Video analysis failed:', errText(e));
+    video.analysis = { status: 'failed', error: errText(e), at: new Date() };
+    video.aiNotes = 'Analysis failed: ' + errText(e);
+  }
+  await video.save();
+
+  // الأسئلة لازم يكون في نص ومدة. لو التحليل فشل بس المبدع كاتب النص، نكمّل.
+  if (video.transcript && video.durationSec >= MIN_SEC && video.durationSec <= MAX_SEC) {
+    try {
+      video.checkpoints = await buildCheckpoints(video);
+      if (video.checkpoints.length < 2) video.aiNotes += ' · could not generate enough questions';
+    } catch (e) {
+      console.error('Quiz generation failed:', errText(e));
+      video.aiNotes += ' · Quiz generation failed: ' + errText(e);
+    }
+    await video.save();
+  }
+  return video.checkpoints.length;
+}
+
+export const runInBackground = (id) => processVideo(id).catch((e) => console.error('processVideo crashed:', e));

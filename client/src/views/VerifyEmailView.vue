@@ -47,32 +47,71 @@ function onPaste(e) {
   digits.value = Array.from({ length: 6 }, (_, i) => d[i] || '');
   boxes.value[Math.min(d.length, 5)]?.focus();
 }
-
 async function submit() {
-  error.value = info.value = '';
+
+  error.value = '';
+
+  info.value = '';
+
   loading.value = true;
+
   try {
-    const { data } = await api.post('/auth/verify-email', { code: code.value });
+
+    const { data } = await api.post(
+      '/auth/verify-email',
+      {
+        code: code.value
+      }
+    );
+
     auth.user = data.user;
-    router.push(homeFor(data.user.role));
+
+    router.push(
+      homeFor(data.user.role)
+    );
+
   } catch (e) {
-    error.value = t('errors.' + errCode(e));
+
+    error.value = t(
+      'errors.' + errCode(e)
+    );
+
   } finally {
+
     loading.value = false;
+
   }
+
 }
 
 async function resend() {
-  error.value = info.value = '';
+
+  error.value = '';
+
+  info.value = '';
+
   try {
-    await api.post('/auth/resend-code');
+
+    await api.post(
+      '/auth/resend-code'
+    );
+
     info.value = t('verify.sent');
+
     digits.value = Array(6).fill('');
+
     boxes.value[0]?.focus();
+
     startCooldown(60);
+
   } catch (e) {
-    error.value = t('errors.' + errCode(e));
+
+    error.value = t(
+      'errors.' + errCode(e)
+    );
+
   }
+
 }
 
 const logout = () => { auth.logout(); router.push('/login'); };

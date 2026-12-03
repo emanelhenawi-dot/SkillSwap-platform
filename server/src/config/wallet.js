@@ -4,11 +4,6 @@ export const CREDIT_PACKAGES = Object.freeze([
   { id: 'master', name: 'Master Pack', credits: 25, priceEGP: 600 },
 ]);
 
-// دفع يدوي: تحويل على رقم المنصة ثم تأكيد الأدمن
-export const PAYMENT_PROVIDERS = Object.freeze(['vodafone_cash', 'instapay']);
-export const ORDER_TTL_MINUTES = 24 * 60;
-
-export const getReceiver = () =>
-  process.env.PAYMENT_RECEIVER_NUMBER
-    ? { number: process.env.PAYMENT_RECEIVER_NUMBER, name: process.env.PAYMENT_RECEIVER_NAME || '' }
-    : null;
+// Online gateways enabled for this build. Keep all credentials on the server.
+export const PAYMENT_PROVIDERS = Object.freeze(['paymob', 'fawry']);
+export const ORDER_TTL_MINUTES = 60;

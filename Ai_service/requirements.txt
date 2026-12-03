@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+openai
+python-dotenv
+pandas
+numpy
+scikit-learn
+joblib
+kagglehub
+pydantic>=2.12
+pydantic
+yt-dlp

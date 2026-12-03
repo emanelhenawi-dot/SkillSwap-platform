@@ -113,13 +113,33 @@
     "simulate": "Run simulation",
     "spent": "Points spent by students",
     "creators": "Creators earn",
-    "treasuryEarn": "Treasury earns"
-  },
+    "treasuryEarn": "Treasury earns",
+    "fraud": "Fraud Lab"
+  }
+,"verify": {
+    "kicker": "STUDENT REGISTRATION / EMAIL CHECK",
+      "title": "Verify your academic email",
+        "sentTo": "A verification code was sent to {email}",
+          "submit": "Verify email & continue",
+            "resend": "Resend verification code",
+              "resendIn": "Resend in {s} seconds",
+                "sent": "A new verification code has been sent"
+                },
+
   "errors": {
     "MISSING_FIELDS": "Please fill in all required fields.",
     "INVALID_NID": "The National ID is not valid.",
     "WEAK_PASSWORD": "Password must be at least 8 characters.",
     "USER_EXISTS": "An account with this email or National ID already exists.",
+    "INVALID_EMAIL": "Please enter a valid email address.",
+"EMAIL_SEND_FAILED": "Unable to send verification code. Please try again.",
+"EMAIL_NOT_VERIFIED": "Please verify your email first.",
+"EMAIL_ALREADY_VERIFIED": "Your email is already verified.",
+"CODE_NOT_FOUND": "No active verification code found.",
+"CODE_EXPIRED": "The verification code has expired.",
+"INVALID_CODE": "Incorrect verification code.",
+"TOO_MANY_ATTEMPTS": "Too many verification attempts.",
+"RESEND_TOO_SOON": "Please wait before requesting another code.",
     "GUARDIAN_REQUIRED": "Valid parent details (adult parent, different National ID) are required.",
     "ACCOUNT_TYPE_REQUIRED": "Please select an account type.",
     "GOOGLE_INVALID": "Google sign-in failed. Please try again.",

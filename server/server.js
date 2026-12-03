@@ -1,56 +1,305 @@
 import 'dotenv/config';
+
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import videoRoutes from './src/routes/videos.js';
-import aiRoutes from './src/routes/ai.js';
-import skillRequestRoutes from './src/routes/skillRequests.js';
+
 import User from './src/models/User.js';
+
+// Routes
 import authRoutes from './src/routes/auth.js';
+import accountRoutes from './src/routes/account.js';
 import parentRoutes from './src/routes/parent.js';
 import studentRoutes from './src/routes/student.js';
 import adminRoutes from './src/routes/admin.js';
 import walletRoutes from './src/routes/wallet.js';
+import videoRoutes from './src/routes/videos.js';
+import aiRoutes from './src/routes/ai.js';
+import skillRequestRoutes from './src/routes/skillRequests.js';
+import paymentWebhookRoutes from './src/routes/paymentWebhooks.js';
+import fraudLabRoutes from './src/routes/fraudLab.js';
+import mediaRoutes from './src/routes/mediaStream.js';
+const app =express();
+app.set('trust proxy', 1);
+// ==========================================
+// SECURITY
+// ==========================================
 
-const app = express();
 app.use(helmet());
-app.use(cors({ origin: process.env.CLIENT_URL }));
-app.use(express.json({ limit: '300kb' }));
 
-app.get('/api/health', (_req, res) => res.json({ ok: true }));
-app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 100 }), authRoutes);
-app.use('/api/parent', parentRoutes);
-app.use('/api/student', studentRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/wallet', walletRoutes);
-app.use('/api/skill-requests', skillRequestRoutes);
-app.use('/api/videos', rateLimit({ windowMs: 60 * 1000, max: 120, message: { code: 'TOO_MANY_REQUESTS' } }), videoRoutes);
-app.use('/api/ai', aiRoutes);
+app.use(cors({
+  origin: process.env.CLIENT_URL || 'https://sturdy-halibut-r7xjrqpp7ggx3wjxg-5173.app.github.dev',
+  credentials: true
+}));
 
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ code: 'SERVER_ERROR' });
+app.use(express.json({
+  limit: '1mb'
+}));
+
+
+// ==========================================
+// HEALTH CHECK
+// ==========================================
+
+app.get('/api/health', (req, res) => {
+
+  res.json({
+    success: true,
+    message: 'SkillSwap API is running',
+    database: mongoose.connection.readyState === 1
+      ? 'connected'
+      : 'disconnected'
+  });
+
 });
 
+
+// ==========================================
+// RATE LIMITING
+// ==========================================
+
+const authLimiter = rateLimit({
+
+  windowMs: 15 * 60 * 1000,
+
+  max: 30,
+
+  standardHeaders: true,
+
+  legacyHeaders: false,
+
+  message: {
+    code: 'TOO_MANY_REQUESTS'
+  }
+
+});
+
+
+// ==========================================
+// AUTHENTICATION
+// ==========================================
+
+app.use(
+  '/api/auth',
+  authLimiter,
+  authRoutes
+);
+
+
+// ==========================================
+// ACCOUNT
+// ==========================================
+
+app.use(
+  '/api/account',
+  accountRoutes
+);
+
+
+// ==========================================
+// PARENT
+// ==========================================
+
+app.use(
+  '/api/parent',
+  parentRoutes
+);
+
+
+// ==========================================
+// STUDENT
+// ==========================================
+
+app.use(
+  '/api/student',
+  studentRoutes
+);
+
+
+// ==========================================
+// ADMIN
+// ==========================================
+app.use('/api/admin/fraud-lab', fraudLabRoutes);
+app.use(
+  '/api/admin',
+  adminRoutes
+);
+
+
+// ==========================================
+// WALLET
+// ==========================================
+
+app.use(
+  '/api/wallet',
+  walletRoutes
+);
+
+
+// ==========================================
+// VIDEOS
+// ==========================================
+app.use('/api/media', mediaRoutees);
+app.use(
+  '/api/videos',
+  videoRoutes
+);
+
+
+// ==========================================
+// AI
+// ==========================================
+
+app.use(
+  '/api/ai',
+  aiRoutes
+);
+
+
+// ==========================================
+// SKILL REQUESTS
+// ==========================================
+
+app.use(
+  '/api/skill-requests',
+  skillRequestRoutes
+);
+
+app.use('/api/webhooks', paymentWebhookRoutes);
+
+app.get('/', (req, res) => res.json({ success: true, message: 'API is working' }));
+
+app.get('/', (req, res) => res.send('Server is running'));
+
+// ==========================================
+// NOT FOUND
+// ==========================================
+
+app.use((req, res) => {
+
+  res.status(404).json({
+    code: 'ROUTE_NOT_FOUND'
+  });
+
+});
+
+
+// ==========================================
+// GLOBAL ERROR HANDLER
+// ==========================================
+
+app.use((err, req, res, next) => {
+
+  console.error('SERVER ERROR:', err);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  res.status(err.status || 500).json({
+
+    success: false,
+
+    code: err.code || 'SERVER_ERROR'
+
+  });
+
+});
+
+
+// ==========================================
+// ADMIN SEED
+// ==========================================
+
 async function seedAdmin() {
-  if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
-    console.warn('ADMIN_EMAIL / ADMIN_PASSWORD not set; skipping admin seed.');
+
+  const email = process.env.ADMIN_EMAIL;
+
+  const password = process.env.ADMIN_PASSWORD;
+
+  if (!email || !password) {
+
+    console.warn(
+      'Admin credentials not configured.'
+    );
+
+    return;
+
+  }
+
+  const existing = await User.findOne({
+    email: email.toLowerCase()
+  });
+
+  if (existing) {
     return;
   }
-  const email = process.env.ADMIN_EMAIL.toLowerCase();
-  if (await User.findOne({ email })) return;
-  await User.create({
-    name: 'System Administrator',
-    email,
+
+  const admin = await User.create({
+
+    name: 'SkillSwap Administrator',
+
+    email: email.toLowerCase(),
+
     role: 'admin',
-    passwordHash: await bcrypt.hash(process.env.ADMIN_PASSWORD, 12),
+
+    emailVerified: true,
+
+    passwordHash: await bcrypt.hash(
+      password,
+      12
+    )
+
   });
-  console.log('Admin account created:', email);
+
+  console.log(
+    'Admin created:',
+    admin.email
+  );
+
 }
 
-await mongoose.connect(process.env.MONGO_URI);
-await seedAdmin();
-app.listen(process.env.PORT || 5000, () => console.log('API running on port', process.env.PORT || 5000));
+
+// ==========================================
+// DATABASE + SERVER START
+// ==========================================
+
+process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
+mongoose.connection.on('disconnected', () => console.warn('MongoDB disconnected - driver will retry'));
+mongoose.connection.on('reconnected', () => console.log('MongoDB reconnected'));
+
+async function connectDb() {
+  for (let i = 1; ; i++) {
+    try {
+      await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10_000 });
+      return;
+    } catch (e) {
+      // غالباً: Atlas > Network Access مش فاتح 0.0.0.0/0
+      console.error(`MongoDB connect failed (attempt ${i}):`, e.message);
+      await new Promise((ok) => setTimeout(ok, Math.min(30_000, i * 3000)));
+    }
+  }
+}
+
+async function startServer() {
+  // نقص الإعدادات خطأ حقيقي، لكن فشل الاتصال المؤقت ما يقفلش السيرفر
+  if (!process.env.MONGO_URI) throw new Error('MONGO_URI is missing');
+  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is missing');
+
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => console.log(`SkillSwap API running on http://localhost:${PORT}`));
+
+  await connectDb();
+  console.log('MongoDB connected successfully');
+  await seedAdmin();
+}
+
+startServer().catch((e) => {
+  console.error('Failed to start SkillSwap:', e);
+  process.exit(1);
+});
+export default app;

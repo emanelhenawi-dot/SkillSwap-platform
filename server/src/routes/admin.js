@@ -8,7 +8,10 @@ import { protect, allow } from '../middleware/auth.js';
 import { fail, wrap } from '../utils/helpers.js';
 import mongoose from 'mongoose';
 import PaymentOrder from '../models/PaymentOrder.js';
+import { runAnalysis } from '../utils/videoAnalysis.js';
 import { credit } from '../utils/ledger.js';
+import { mediaUrl } from '../utils/mediaToken.js';
+import { runInBackground } from '../utils/videoAnalysis.js';
 const router = Router();
 router.use(protect, allow('admin'));
 
@@ -23,22 +26,51 @@ router.get('/overview', wrap(async (_req, res) => {
   ]);
   res.json({ users, parents, minors, pendingVideos, flaggedRatings, treasury: treasury[0]?.total || 0 });
 }));
-
+router.get('/videos/:id/media', wrap(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
+  const v = await Video.findById(req.params.id).select('+filePath +slidesPath slidesName');
+  if (!v) return fail(res, 404, 'NOT_FOUND');
+  res.json({
+    video: v.filePath ? mediaUrl(v._id, 'video', req.user._id) : null,
+    slides: v.slidesPath ? mediaUrl(v._id, 'slides', req.user._id) : null,
+    slidesName: v.slidesName || null,
+  });
+}));
 // ---- Review queue ----
 router.get('/videos', wrap(async (req, res) => {
-  const videos = await Video.find({ status: req.query.status || 'pending' }).populate('creator', 'name email').sort('-createdAt');
+  const status = ['pending', 'under_review', 'accepted', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
+  const videos = await Video.find({ status }).populate('creator', 'name email').sort('-createdAt').limit(100);
   res.json({ videos });
 }));
 
 router.patch('/videos/:id', wrap(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   if (!['accepted', 'rejected', 'under_review'].includes(req.body.status)) return fail(res, 400, 'INVALID_INPUT');
   const video = await Video.findById(req.params.id);
   if (!video) return fail(res, 404, 'NOT_FOUND');
   if (req.body.status === 'accepted' && video.checkpoints.length < 2) return fail(res, 400, 'NO_QUIZ');
+    if (req.body.status === 'accepted' && (video.provider !== 'file' || !video.ownership?.confirmed)) return fail(res, 400, 'NOT_ELIGIBLE');
   video.status = req.body.status;
+  if (typeof req.body.note === 'string') video.reviewNote = req.body.note.trim().slice(0, 500);
   await video.save();
   res.json({ ok: true });
 }));
+
+router.post('/videos/:id/reanalyze', wrap(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
+  const v = await Video.findById(req.params.id).select('status analysis');
+  if (!v) return fail(res, 404, 'NOT_FOUND');
+  if (v.status === 'accepted') return fail(res, 409, 'ALREADY_DECIDED');
+  if (v.analysis?.status === 'running') return fail(res, 409, 'ALREADY_RUNNING');
+  runInBackground(v._id);
+  res.status(202).json({ started: true });
+}));
+router.post('/videos/:id/analyze', wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
+      const analysis = await runAnalysis(req.params.id);
+        if (!analysis) return fail(res, 404, 'NOT_FOUND');
+          res.json({ analysis });
+          }));
 
 // ---- Flagged ratings ----
 router.get('/ratings/flagged', wrap(async (_req, res) => {
@@ -113,35 +145,11 @@ router.post('/simulate', wrap(async (req, res) => {
   });
 }));
 
-// ---- Manual payments ----
+// ---- Online payment audit ----
 router.get('/payments', wrap(async (req, res) => {
-  const status = ['submitted', 'paid', 'failed', 'pending'].includes(req.query.status) ? req.query.status : 'submitted';
+  const status = ['paid', 'failed', 'pending', 'expired', 'cancelled'].includes(req.query.status) ? req.query.status : 'pending';
   const orders = await PaymentOrder.find({ status }).populate('user', 'name email').sort('-createdAt').limit(100).lean();
   res.json({ orders });
-}));
-
-router.post('/payments/:id/confirm', wrap(async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
-  // الانتقال submitted → paid ذرّي: مستحيل يتأكد الطلب مرتين
-  const order = await PaymentOrder.findOneAndUpdate(
-    { _id: req.params.id, status: 'submitted' },
-    { status: 'paid', paidAt: new Date(), reviewedBy: req.user._id },
-    { new: true }
-  );
-  if (!order) return fail(res, 409, 'ALREADY_DECIDED');
-  await credit(order.user, order.credits, 'purchase', `Order ${order.reference}`);
-  res.json({ ok: true });
-}));
-
-router.post('/payments/:id/reject', wrap(async (req, res) => {
-  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
-  const order = await PaymentOrder.findOneAndUpdate(
-    { _id: req.params.id, status: 'submitted' },
-    { status: 'failed', reviewedBy: req.user._id, reviewNote: String(req.body.note || '').slice(0, 200) },
-    { new: true }
-  );
-  if (!order) return fail(res, 409, 'ALREADY_DECIDED');
-  res.json({ ok: true });
 }));
 
 export default router;

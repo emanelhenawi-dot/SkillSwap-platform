@@ -2,8 +2,8 @@
 import { ref, reactive, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from '../../services/api';
-import PaymentsPanel from '../../components/admin/PaymentsPanel.vue';
-const tabs = ['overview', 'queue', 'payments', 'flagged', 'users', 'economy'];
+import ReviewQueuePanel from './ReviewQueuePanel.vue';
+const tabs = ['overview', 'queue', 'payments', 'fraud', 'flagged', 'users', 'economy'];
 const { t } = useI18n();
 
 const tab = ref('overview');
@@ -20,7 +20,7 @@ const saved = ref(false);
 
 async function load() {
   if (tab.value === 'overview') stats.value = (await api.get('/admin/overview')).data;
-  if (tab.value === 'queue') videos.value = (await api.get('/admin/videos')).data.videos;
+  
   if (tab.value === 'flagged') ratings.value = (await api.get('/admin/ratings/flagged')).data.ratings;
   if (tab.value === 'users') searchUsers();
   if (tab.value === 'economy') Object.assign(eco, (await api.get('/admin/economy')).data);
@@ -51,19 +51,7 @@ onMounted(load);
   </div>
 
   <!-- Review queue -->
-  <div v-if="tab === 'queue'" class="card">
-    <p v-if="!videos.length" class="muted">{{ t('admin.empty') }}</p>
-    <div v-for="v in videos" :key="v._id" class="list-item">
-      <div>
-        <b>{{ v.title }}</b><br />
-        <span class="muted">{{ v.creator?.name }} — {{ v.aiNotes || '' }}</span>
-      </div>
-      <div class="row" style="flex: 0">
-        <button class="btn ok sm" @click="setVideo(v._id, 'accepted')">{{ t('admin.approve') }}</button>
-        <button class="btn danger sm" @click="setVideo(v._id, 'rejected')">{{ t('admin.reject') }}</button>
-      </div>
-    </div>
-  </div>
+<ReviewQueuePanel v-if="tab === 'queue'" />
 
   <!-- Flagged ratings -->
   <div v-if="tab === 'flagged'" class="card">
@@ -101,7 +89,7 @@ onMounted(load);
       <label>{{ t('admin.treasuryShare') }}</label><input v-model.number="eco.treasuryShare" type="number" step="0.1" min="0" />
       <button class="btn block" @click="saveEco">{{ t('admin.save') }}</button>
       <div v-if="saved" class="alert ok">{{ t('admin.saved') }}</div>
-      <PaymentsPanel v-if="tab === 'payments'" />   
+        
     </div>
     <div class="card">
       <label>{{ t('admin.views') }}</label><input v-model.number="views" type="number" min="0" />
@@ -113,4 +101,6 @@ onMounted(load);
       </div>
     </div>
   </div>
+    <PaymentsPanel v-if="tab === 'payments'" />
+  <FraudLabPanel v-if="tab === 'fraud'" />
 </template>

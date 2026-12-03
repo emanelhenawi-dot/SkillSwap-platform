@@ -12,7 +12,7 @@ const error = ref('');
 const notice = ref('');
 const wallet = ref({ balance: 0, packages: [], providers: [], transactions: [], orders: [] });
 const selectedPackage = ref('starter');
-const provider = ref('vodafone_cash');
+const provider = ref('paymob');
 const selected = computed(() => wallet.value.packages.find(p => p.id === selectedPackage.value));
 const money = value => new Intl.NumberFormat(isAr.value ? 'ar-EG' : 'en-EG', { style: 'currency', currency: 'EGP', maximumFractionDigits: 0 }).format(value || 0);
 
@@ -70,11 +70,11 @@ onMounted(loadWallet);
         </div>
         <div class="checkout-box">
           <h3>{{ isAr ? 'طريقة الدفع' : 'Payment method' }}</h3>
-      <label class="provider-option"><input v-model="provider" type="radio" value="vodafone_cash"><span><b>Vodafone Cash</b><small>{{ isAr ? 'تحويل من محفظتك على رقم المنصة' : 'Transfer from your wallet to the platform number' }}</small></span></label>
-<label class="provider-option"><input v-model="provider" type="radio" value="instapay"><span><b>InstaPay</b><small>{{ isAr ? 'تحويل فوري عبر إنستا باي' : 'Instant transfer via InstaPay' }}</small></span></label>
-<p class="muted tiny">{{ isAr ? 'هتحوّل المبلغ بنفسك، وبعد ما نتأكد من وصوله بتتضاف النقاط. ما تدخلش بيانات كارت.' : 'You transfer the amount yourself; credits are added once we confirm it arrived. Never enter card details.' }}</p>
+          <label class="provider-option"><input v-model="provider" type="radio" value="paymob"><span><b>Paymob</b><small>{{ isAr ? 'دفع إلكتروني آمن عبر صفحة Paymob' : 'Secure hosted checkout by Paymob' }}</small></span></label>
+          <label class="provider-option"><input v-model="provider" type="radio" value="fawry"><span><b>Fawry</b><small>{{ isAr ? 'مرجع دفع لإتمام العملية من خلال فوري' : 'Fawry payment reference' }}</small></span></label>
+          <p class="muted tiny">{{ isAr ? 'لن تُضاف النقاط إلا بعد تأكيد موثّق من بوابة الدفع. لا تدخلي بيانات البطاقة داخل SkillSwap.' : 'Credits are added only after a verified provider notification. Never enter card details on SkillSwap.' }}</p>
   
-          <button class="btn block" :disabled="submitting || loading || !selected" @click="createOrder">{{ submitting ? (isAr ? 'جارٍ إنشاء الطلب...' : 'Creating order...') : (isAr ? 'متابعة لمراجعة الطلب' : 'Continue to payment review') }}</button>
+          <button class="btn block" :disabled="submitting || loading || !selected" @click="createOrder">{{ submitting ? (isAr ? 'جارٍ إنشاء الطلب...' : 'Creating order...') : (isAr ? 'المتابعة للدفع' : 'Continue to payment') }}</button>
         </div>
       </section>
 
@@ -86,7 +86,7 @@ onMounted(loadWallet);
           <span class="muted">{{ isAr ? 'الإجمالي' : 'Total to pay' }}</span>
           <strong class="summary-price">{{ money(selected?.priceEGP) }}</strong>
           <div class="soft-note"><b>{{ isAr ? 'لا توجد رسوم مخفية' : 'No hidden processing fees' }}</b><p>{{ isAr ? 'تُضاف النقاط بعد تأكيد بوابة الدفع للعملية بنجاح.' : 'Credits are added only after the payment gateway confirms settlement.' }}</p></div>
-          <p class="muted tiny">{{ isAr ? 'طرق الدفع المدعومة عند تفعيل الربط: Paymob وFawry.' : 'Payment providers planned for integration: Paymob and Fawry.' }}</p>
+          <p class="muted tiny">{{ isAr ? 'طرق الدفع المدعومة عند تفعيل الربط: Paymob وFawry.' : 'Payment providers: Paymob and Fawry.' }}</p>
         </section>
         <section class="card-panel">
           <h2>{{ isAr ? 'آخر المعاملات' : 'Recent transactions' }}</h2>

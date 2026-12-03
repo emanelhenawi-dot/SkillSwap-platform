@@ -7,85 +7,17 @@ import Setting, { DEFAULT_ECONOMY } from '../models/Setting.js';
 import { protect, allow } from '../middleware/auth.js';
 import { fail, wrap } from '../utils/helpers.js';
 import { debit, credit } from '../utils/ledger.js';
-import { aiGenerateQuiz } from '../utils/ai.js';
+import { processVideo, runInBackground, MIN_SEC, MAX_SEC } from '../utils/videoAnalysis.js';
 import { notifyParents } from '../utils/family.js';
 
 const router = Router();
 router.use(protect, allow('user'));
 
 const same = (a, b) => String(a) === String(b);
-const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-const rand = (a, b) => a + Math.random() * (b - a);
+
 
 // ---------- helpers ----------
-function parseMedia(raw) {
-  let u;
-  try { u = new URL(String(raw).trim()); } catch { return null; }
-  if (u.protocol !== 'https:') return null;
-  const host = u.hostname.replace(/^www\./, '');
-  if (['youtu.be', 'youtube.com', 'm.youtube.com'].includes(host)) {
-    let id = null;
-    if (host === 'youtu.be') id = u.pathname.slice(1);
-    else if (u.pathname === '/watch') id = u.searchParams.get('v');
-    else id = (u.pathname.match(/^\/(?:embed|shorts)\/([\w-]{11})/) || [])[1] || null;
-    return /^[\w-]{11}$/.test(id || '') ? { provider: 'youtube', youtubeId: id } : null;
-  }
-  return /\.(mp4|webm)$/i.test(u.pathname) ? { provider: 'file', url: u.href } : null;
-}
 
-function splitTranscript(text, n) {
-  const sentences = text.replace(/\s+/g, ' ').match(/[^.!?؟۔]+[.!?؟۔]?/g) || [text];
-  const target = sentences.join(' ').length / n;
-  const chunks = [];
-  let cur = '';
-  for (const s of sentences) {
-    cur += s.trim() + ' ';
-    if (cur.length >= target && chunks.length < n - 1) { chunks.push(cur.trim()); cur = ''; }
-  }
-  if (cur.trim()) chunks.push(cur.trim());
-  return chunks;
-}
-
-// سؤال لكل جزء، ووقته عشوائي بعد ما الجزء يخلص (مش في الأول ولا في آخر 15 ثانية)
-async function buildCheckpoints(video) {
-  const D = video.durationSec;
-  const n = Math.min(8, Math.max(2, Math.round(D / 240)), Math.floor(video.transcript.length / 250));
-  if (n < 2) throw new Error('Transcript too short for quiz generation');
-  const chunks = splitTranscript(video.transcript, n);
-  const N = chunks.length;
-  const { questions } = await aiGenerateQuiz({
-    title: video.title, language: video.language,
-    chunks: chunks.map((text, index) => ({ index, text: text.slice(0, 6000) })),
-  });
-  return (questions || [])
-    .filter((q) => Number.isInteger(q.chunk) && q.chunk >= 0 && q.chunk < N && Array.isArray(q.options) && q.options.length === 4 && q.correct_index >= 0 && q.correct_index < 4)
-    .map((q) => {
-      const start = (D * q.chunk) / N;
-      const len = D / N;
-      return {
-        at: Math.round(clamp(rand(start + len * 0.55, start + len * 0.9), 20, D - 15)),
-        from: Math.round(start),
-        question: q.question, options: q.options, correctIndex: q.correct_index, explanation: q.explanation || '',
-      };
-    })
-    .sort((a, b) => a.at - b.at);
-}
-
-async function runGeneration(videoId) {
-  const video = await Video.findById(videoId).select('+transcript');
-  if (!video) return 0;
-  try {
-    video.checkpoints = await buildCheckpoints(video);
-    video.aiNotes = video.checkpoints.length >= 2
-      ? `AI generated ${video.checkpoints.length} questions`
-      : 'AI could not generate enough questions — regenerate or edit the transcript';
-  } catch (e) {
-    console.error('Quiz generation failed:', e.message);
-    video.aiNotes = 'Quiz generation failed: ' + String(e.message).slice(0, 120);
-  }
-  await video.save();
-  return video.checkpoints.length;
-}
 
 const pubCp = (c) => ({ id: c._id, at: c.at, from: c.from, question: c.question, options: c.options });
 
@@ -103,14 +35,13 @@ function viewOf(video, session, isOwner) {
     video: {
       id: video._id, title: video.title, description: video.description, durationSec: video.durationSec,
       creatorName: video.creator?.name, cost: eco.videoCost,
-      ...(unlocked ? { provider: video.provider, youtubeId: video.youtubeId, url: video.url } : {}),
-    },
+        ...(unlocked ? { provider: 'file', url: mediaUrl(video._id, 'video', uid) } : {}),
     checkpoints: unlocked ? [...video.checkpoints].sort((a, b) => a.at - b.at).map(pubCp) : [],
     session: session
       ? { charged: session.charged, maxPosition: session.maxPosition, completed: !!session.completedAt,
           answered: session.answers.filter((a) => a.correct).map((a) => String(a.cp)) }
       : null,
-  };
+  }}
 }
 
 const getEconomy = async () => (await Setting.findOne({ key: 'economy' }))?.value ?? DEFAULT_ECONOMY;
@@ -126,46 +57,75 @@ async function loadVideo(req, res) {
 // ---------- list / create ----------
 router.get('/', wrap(async (req, res) => {
   if (req.query.mine) {
-    const vs = await Video.find({ creator: req.user._id }).sort('-createdAt').select('title status aiNotes durationSec checkpoints.at').lean();
-    return res.json({ videos: vs.map((v) => ({ id: v._id, title: v.title, status: v.status, aiNotes: v.aiNotes, durationSec: v.durationSec, questions: v.checkpoints.length })) });
-  }
-  const vs = await Video.find({ status: 'accepted' }).populate('creator', 'name').sort('-createdAt').limit(60).select('title description durationSec creator').lean();
+        const vs = await Video.find({ creator: req.user._id }).sort('-createdAt').select('title status aiNotes reviewNote analysis.status analysis.error durationSec checkpoints.at').lean();
+            return res.json({ videos: vs.map((v) => ({ id: v._id, title: v.title, status: v.status, aiNotes: v.aiNotes, reviewNote: v.reviewNote, analysis: v.analysis, durationSec: v.durationSec, questions: v.checkpoints.length
+             }))})};
+  
+  const vs = await Video.find({ status: 'accepted',provider: 'file' }).populate('creator', 'name').sort('-createdAt').limit(60).select('title description durationSec creator').lean();
   const eco = await getEconomy();
   res.json({ cost: eco.videoCost, videos: vs.map((v) => ({ id: v._id, title: v.title, description: (v.description || '').slice(0, 160), durationSec: v.durationSec, creatorName: v.creator?.name })) });
 }));
 
-router.post('/', wrap(async (req, res) => {
-  const { title, description, videoUrl, durationMin, transcript, language } = req.body || {};
-  const media = parseMedia(videoUrl);
-  const durationSec = Math.round(Number(durationMin) * 60);
-  const text = String(transcript || '').trim();
-  if (!media) return fail(res, 400, 'INVALID_VIDEO_URL');
-  if (String(title || '').trim().length < 3 || !(durationSec >= 3600 && durationSec <= 4 * 3600) || text.length < 500 || text.length > 50000) {
-    return fail(res, 400, 'INVALID_INPUT');
-  }
-  const video = await Video.create({
-    title: String(title).trim().slice(0, 120), description: String(description || '').slice(0, 1000),
-    creator: req.user._id, durationSec, transcript: text, language: language === 'en' ? 'en' : 'ar', ...media,
-  });
-  runGeneration(video._id).catch((e) => console.error(e)); // في الخلفية
-  res.status(201).json({ id: video._id });
+router.post('/', (req, res, next) => upload(req, res, (err) => {
+  if (err) return fail(res, 400, err.code === 'LIMIT_FILE_SIZE' ? 'FILE_TOO_LARGE' : 'INVALID_FILE');
+  next();
+}), wrap(async (req, res) => {
+  const vf = req.files?.video?.[0];
+  const sf = req.files?.slides?.[0];
+  const reject = (code) => { removeFiles([vf, sf]); return fail(res, 400, code); };
+  const { title, description, language, ownership, durationSec: hint } = req.body || {};
+
+  if (!vf) return reject('INVALID_FILE');
+  if (!sf) return reject('SLIDES_REQUIRED');
+  if (ownership !== 'true') return reject('OWNERSHIP_REQUIRED');
+  if (!sniffOk(vf) || !sniffOk(sf) || sf.size > MAX_SLIDES_BYTES) return reject('INVALID_FILE');
+  if (String(title || '').trim().length < 3) return reject('INVALID_INPUT');
+
+  // المدة مش بتتكتب باليد: المتصفح بيقترحها والسيرفر بيتأكد منها وقت التحليل
+  let durationSec = Math.round(Number(hint));
+  if (!Number.isFinite(durationSec) || durationSec < 0) durationSec = 0;
+  if (durationSec && (durationSec < MIN_SEC || durationSec > MAX_SEC)) return reject('DURATION_OUT_OF_RANGE');
+
+  try {
+    const video = await Video.create({
+      title: String(title).trim().slice(0, 120), description: String(description || '').slice(0, 1000),
+      creator: req.user._id, language: language === 'en' ? 'en' : 'ar',
+      provider: 'file', filePath: vf.filename, slidesPath: sf.filename,
+      slidesName: String(sf.originalname || '').slice(0, 120), fileSize: vf.size,
+      ownership: { confirmed: true, at: new Date() },
+      durationSec: durationSec || undefined, analysis: { status: 'queued' },
+    });
+    runInBackground(video._id);
+    res.status(201).json({ id: video._id });
+  } catch (e) { removeFiles([vf, sf]); throw e; }
+}));
+
+// إعادة التحليل (المبدع، قبل القبول)
+router.post('/:id/analyze', wrap(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
+  const v = await Video.findOne({ _id: req.params.id, creator: req.user._id }).select('status analysis');
+  if (!v) return fail(res, 404, 'NOT_FOUND');
+  if (v.status === 'accepted') return fail(res, 409, 'ALREADY_DECIDED');
+  if (v.analysis?.status === 'running') return fail(res, 409, 'ALREADY_RUNNING');
+  runInBackground(v._id);
+  res.status(202).json({ started: true });
 }));
 
 router.post('/:id/checkpoints/generate', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
-  const v = await Video.findOne({ _id: req.params.id, creator: req.user._id });
+  const v = await Video.findOne({ _id: req.params.id, creator: req.user._id }).select('status analysis');
   if (!v) return fail(res, 404, 'NOT_FOUND');
   if (v.status === 'accepted') return fail(res, 409, 'ALREADY_DECIDED'); // بعد القبول ما نغيّرش الأسئلة
-  res.json({ questions: await runGeneration(v._id) });
+  if (v.analysis?.status === 'running') return fail(res, 409, 'ALREADY_RUNNING');
+  res.json({ questions: (await processVideo(v._id)) ?? 0 });
 }));
-
 // ---------- watching ----------
 router.get('/:id', wrap(async (req, res) => {
   const f = await loadVideo(req, res);
   if (!f) return;
   const session = await WatchSession.findOne({ user: req.user._id, video: f.video._id });
   viewOf.eco = await getEconomy();
-  res.json(viewOf(f.video, session, f.isOwner));
+  res.json(viewOf(f.video, session, f.isOwner, req.user._id));
 }));
 
 router.post('/:id/start', wrap(async (req, res) => {
@@ -196,7 +156,7 @@ router.post('/:id/start', wrap(async (req, res) => {
     }
   }
   viewOf.eco = eco;
-  res.json(viewOf(video, session, isOwner));
+  res.json(viewOf(video, session, isOwner,req.user._id));
 }));
 
 // نبض المشاهدة كل ~5 ثواني: السيرفر هو اللي يقرر أبعد نقطة وصلها

@@ -15,10 +15,10 @@ const starting = ref(false);
 const checkpoints = ref([]);
 const answered = ref(new Set());
 const active = ref(null);                       // السؤال الظاهر دلوقتي
-const quiz = reactive({ choice: null, result: null, busy: false });
+const quiz = reactive({ choice: null, result: null, busy: false, left: 60 });
 const state = reactive({ playing: false, time: 0, duration: 0, maxPos: 0, completed: false, finishing: false, finishFailed: false });
 const mount = ref(null);
-let player = null, tickTimer = null, beatTimer = null;
+let player = null, tickTimer = null, beatTimer = null, quizTimer = null;
 
 const unlocked = computed(() => !!data.value?.video.provider);
 const pct = computed(() => (state.duration ? Math.min(100, (state.time / state.duration) * 100) : 0));
@@ -101,13 +101,21 @@ async function initPlayer() {
 async function sendBeat(pos) {
   try { await api.post(`/videos/${id}/heartbeat`, { position: pos }); } catch {}
 }
-
+function stopQuizTimer() { clearInterval(quizTimer); quizTimer = null; }
+function startQuizTimer() {
+  stopQuizTimer(); quiz.left = 60;
+    quizTimer = setInterval(() => {
+        quiz.left -= 1;
+            if (quiz.left <= 0) { stopQuizTimer(); if (!quiz.result) submitAnswer(true); }
+              }, 1000);
+              }
 async function openQuiz(cp) {
   player.pause();
   player.seek(cp.at);
   await sendBeat(cp.at);              // السيرفر لازم يعرف إنه وصل للنقطة دي
   quiz.choice = null; quiz.result = null;
   active.value = cp;
+  startQuizTimer();
 }
 
 function onTick() {
@@ -119,11 +127,13 @@ function onTick() {
   if (state.playing) state.maxPos = Math.max(state.maxPos, t);
   if (!gate && !state.completed && !state.finishing && !state.finishFailed && t >= state.duration - 1.5) finish();
 }
-
-async function submitAnswer() {
+async function submitAnswer(timedOut = false) {
+  if (quiz.busy || quiz.result) return;
+  if (!timedOut && quiz.choice === null) return;
+  stopQuizTimer();
   quiz.busy = true;
   try {
-    const { data: r } = await api.post(`/videos/${id}/checkpoints/${active.value.id}/answer`, { choice: quiz.choice });
+    const { data: r } = await api.post(`/videos/${id}/checkpoints/${active.value.id}/answer`, { choice: timedOut ? null : quiz.choice, timedOut });
     quiz.result = r;
     if (r.correct) answered.value = new Set([...answered.value, active.value.id]);
   } catch (e) { error.value = errText(errCode(e)); }
@@ -174,6 +184,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onHidden);
   clearInterval(tickTimer); clearInterval(beatTimer);
   try { player?.destroy(); } catch {}
+stopQuizTimer();
 });
 </script>
 
@@ -201,11 +212,15 @@ onBeforeUnmount(() => {
             <div v-if="active" class="quiz-overlay">
               <div class="quiz-card">
                 <span class="eyebrow">{{ L('سؤال سريع', 'QUICK CHECK') }}</span>
+                <span v-if="!quiz.result" class="badge" style="margin-inline-start: 8px">⏱ {{ quiz.left }}s</span>
                 <h3>{{ active.question }}</h3>
+                <div class="no-copy" @copy.prevent @cut.prevent @contextmenu.prevent @dragstart.prevent @selectstart.prevent>
+                    ... السؤال والاختيارات ...
+                    </div>9
                 <label v-for="(o, i) in active.options" :key="i" class="quiz-opt" :class="{ chosen: quiz.choice === i }">
                   <input v-model="quiz.choice" type="radio" :value="i" :disabled="!!quiz.result" /> {{ o }}
                 </label>
-                <button v-if="!quiz.result" class="btn block" :disabled="quiz.choice === null || quiz.busy" @click="submitAnswer">{{ L('تأكيد الإجابة', 'Submit answer') }}</button>
+                <button v-if="!quiz.result" class="btn block" :disabled="quiz.choice === null || quiz.busy" @click="submitAnswer()">{{ L('تأكيد الإجابة', 'Submit answer') }}</button>
                 <template v-else>
                   <div class="alert" :class="quiz.result.correct ? 'ok' : 'error'">
                     <template v-if="quiz.result.correct">✓ {{ L('إجابة صحيحة.', 'Correct.') }} {{ quiz.result.explanation }}</template>
