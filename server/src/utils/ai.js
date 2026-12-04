@@ -13,15 +13,15 @@ function describe(detail) {
   try { return JSON.stringify(detail); } catch { return String(detail); }
 }
 
-async function post(path, body, timeoutMs, retries = 1) {
+async function request(method, path, body, timeoutMs, retries = 1) {
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const r = await fetch(base() + path, {
-        method: 'POST',
+        method,
         headers: { 'Content-Type': 'application/json', 'X-API-Key': process.env.AI_PLATFORM_KEY || '' },
-        body: JSON.stringify(body),
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal: ctrl.signal,
       });
       const data = await r.json().catch(() => ({}));
@@ -44,8 +44,16 @@ async function post(path, body, timeoutMs, retries = 1) {
   }
 }
 
+const post = (path, body, timeoutMs, retries) => request('POST', path, body, timeoutMs, retries);
+const get = (path, timeoutMs, retries) => request('GET', path, undefined, timeoutMs, retries);
+
 export const aiChat = (body) => post('/chat', body, 30_000);
 export const aiGenerateQuiz = (body) => post('/quiz/generate', body, 120_000);
 export const aiInterpretSearch = (body) => post('/search/interpret', body, 30_000);
 // تحليل الفيديو (تحميل صوت + تفريغ) ممكن ياخد دقايق، من غير retry عشان ما يتكررش الشغل
 export const aiAnalyzeVideo = (body) => post('/video/analyze', body, 20 * 60_000, 0);
+
+// Fraud lab (decision support). Python returns { success, data }
+export const aiFraudMetrics = () => get('/fraud-lab/metrics', 15_000);
+export const aiFraudSamples = () => get('/fraud-lab/samples', 15_000);
+export const aiFraudPredict = (transaction) => post('/fraud-lab/predict', { transaction }, 30_000);

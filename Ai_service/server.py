@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from openai import OpenAI
 
 import threading
-import analysis 
+from fraud_detection import analysis
 PROVIDER = os.getenv("PROVIDER", "groq")
 PLATFORM_KEY = os.getenv("PLATFORM_KEY", "")
 if not PLATFORM_KEY:
@@ -223,9 +223,7 @@ def reset(session_id: str, x_api_key: Optional[str] = Header(default=None)):
 # FRAUD DETECTION INTEGRATION
 # ==========================================
 
-from fraud_detection.api import router as fraud_router
 
-app.include_router(fraud_router)
 # ======================= Video pre-analysis =======================
 _ANALYSIS_SLOTS = threading.Semaphore(2)  # أقصى تحليلين في نفس الوقت عشان السيرفر ما يقعش
 
@@ -338,8 +336,6 @@ Return:
             "level": "beginner",
             "keywords": [body.query]
         }
-from fraud_detection.api import router as fraud_router
-app.include_router(fraud_router)
 # ======================= Video pre-analysis (admin decision support) =======================
 import video_analysis
 
@@ -395,3 +391,8 @@ def video_analyze(body: AnalyzeIn, x_api_key: Optional[str] = Header(default=Non
     return report
 app.include_router(api)
 app.include_router(api, prefix="/api")
+
+# Fraud lab: mounted at "/fraud-lab" and "/api/fraud-lab" (Node uses AI_URL ending in /api)
+from fraud_detection.api import router as fraud_router
+app.include_router(fraud_router)
+app.include_router(fraud_router, prefix="/api")

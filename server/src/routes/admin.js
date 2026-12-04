@@ -8,10 +8,9 @@ import { protect, allow } from '../middleware/auth.js';
 import { fail, wrap } from '../utils/helpers.js';
 import mongoose from 'mongoose';
 import PaymentOrder from '../models/PaymentOrder.js';
-import { runAnalysis } from '../utils/videoAnalysis.js';
 import { credit } from '../utils/ledger.js';
 import { mediaUrl } from '../utils/mediaToken.js';
-import { runInBackground } from '../utils/videoAnalysis.js';
+import { processVideo, runInBackground } from '../utils/videoAnalysis.js';
 const router = Router();
 router.use(protect, allow('admin'));
 
@@ -66,11 +65,12 @@ router.post('/videos/:id/reanalyze', wrap(async (req, res) => {
   res.status(202).json({ started: true });
 }));
 router.post('/videos/:id/analyze', wrap(async (req, res) => {
-    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
-      const analysis = await runAnalysis(req.params.id);
-        if (!analysis) return fail(res, 404, 'NOT_FOUND');
-          res.json({ analysis });
-          }));
+  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
+  await processVideo(req.params.id);
+  const v = await Video.findById(req.params.id).select('analysis');
+  if (!v) return fail(res, 404, 'NOT_FOUND');
+  res.json({ analysis: v.analysis });
+}));
 
 // ---- Flagged ratings ----
 router.get('/ratings/flagged', wrap(async (_req, res) => {

@@ -22,7 +22,7 @@ import skillRequestRoutes from './src/routes/skillRequests.js';
 import paymentWebhookRoutes from './src/routes/paymentWebhooks.js';
 import fraudLabRoutes from './src/routes/fraudLab.js';
 import mediaRoutes from './src/routes/mediaStream.js';
-const app =express();
+const app = express();
 app.set('trust proxy', 1);
 // ==========================================
 // SECURITY
@@ -142,7 +142,7 @@ app.use(
 // ==========================================
 // VIDEOS
 // ==========================================
-app.use('/api/media', mediaRoutees);
+app.use('/api/media', mediaRoutes);
 app.use(
   '/api/videos',
   videoRoutes
@@ -171,8 +171,6 @@ app.use(
 app.use('/api/webhooks', paymentWebhookRoutes);
 
 app.get('/', (req, res) => res.json({ success: true, message: 'API is working' }));
-
-app.get('/', (req, res) => res.send('Server is running'));
 
 // ==========================================
 // NOT FOUND

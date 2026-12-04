@@ -1,6 +1,4 @@
 import mongoose from 'mongoose';
-import { upload, sniffOk, removeFiles, MAX_SLIDES_BYTES } from '../utils/uploads.js';
-import { mediaUrl } from '../utils/mediaToken.js';
 const { Schema } = mongoose;
 const analysisSchema = new Schema({
   status: { type: String, enum: ['queued', 'running', 'done', 'failed'], default: 'queued' },
