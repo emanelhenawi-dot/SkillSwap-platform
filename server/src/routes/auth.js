@@ -5,7 +5,8 @@ import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 
 import { parseNationalId } from '../utils/nationalId.js';
-
+import mongoose from 'mongoose';
+import Transaction from '../models/Transaction.js';
 import {
   fail,
   wrap,
@@ -500,6 +501,42 @@ router.post(
       );
 
     }
+
+if (req.user.role === 'user') {
+  const dbSession = await mongoose.startSession();
+
+  try {
+    await dbSession.withTransaction(async () => {
+      const rewarded = await User.findOneAndUpdate(
+        {
+          _id: req.user._id,
+          signupRewardGranted: false
+        },
+        {
+          $inc: { points: 1 },
+          $set: { signupRewardGranted: true }
+        },
+        {
+          new: true,
+          session: dbSession
+        }
+      );
+
+      if (rewarded) {
+        await Transaction.create([{
+          user: rewarded._id,
+          type: 'signup_reward',
+          amount: 1,
+          note: 'First verified account reward'
+        }], {
+          session: dbSession
+        });
+      }
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+}
 
     res.json({
 

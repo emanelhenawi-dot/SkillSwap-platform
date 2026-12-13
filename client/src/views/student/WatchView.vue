@@ -15,7 +15,81 @@ const starting = ref(false);
 const checkpoints = ref([]);
 const answered = ref(new Set());
 const active = ref(null);                       // السؤال الظاهر دلوقتي
-const quiz = reactive({ choice: null, result: null, busy: false, left: 60 });
+const aiLoading = ref(false);
+const aiResult = ref(null);
+
+async function generateSummary() {
+
+  aiLoading.value = true;
+
+  try {
+
+    const { data } = await api.post('/ai/tools', {
+
+      feature: 'video_summary',
+
+      language: locale.value === 'ar' ? 'ar' : 'en',
+
+      payload: {
+        videoId: route.params.id
+      }
+
+    });
+
+    aiResult.value = data.result;
+
+  } catch {
+
+    error.value = 'تعذر إنشاء الملخص.';
+
+  } finally {
+
+    aiLoading.value = false;
+
+  }
+
+}
+
+async function generateFlashcards() {
+
+  aiLoading.value = true;
+
+  try {
+
+    const { data } = await api.post('/ai/tools', {
+
+      feature: 'flashcards',
+
+      language: locale.value === 'ar' ? 'ar' : 'en',
+
+      payload: {
+        videoId: route.params.id
+      }
+
+    });
+
+    aiResult.value = data.result;
+
+  } catch {
+
+    error.value = 'تعذر إنشاء البطاقات.';
+
+  } finally {
+
+    aiLoading.value = false;
+
+  }
+
+}
+const quiz = reactive({
+  choice: null,
+  result: null,
+  busy: false,
+  left: 60,
+  expiresAt: null,
+  attemptsUsed: 0,
+  feedback: ''
+});
 const state = reactive({ playing: false, time: 0, duration: 0, maxPos: 0, completed: false, finishing: false, finishFailed: false });
 const mount = ref(null);
 let player = null, tickTimer = null, beatTimer = null, quizTimer = null;
@@ -32,47 +106,69 @@ const ERR = {
 const errText = (c) => (ERR[c] ? L(...ERR[c]) : L('حصلت مشكلة. حاول تاني.', 'Something went wrong. Please try again.'));
 
 // ---------- player adapters (YouTube / mp4) ----------
-function loadYT() {
-  return new Promise((resolve) => {
-    if (window.YT?.Player) return resolve(window.YT);
-    const prev = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT); };
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    document.head.appendChild(s);
-  });
-}
+
 
 async function createPlayer(media, startAt) {
-  if (media.provider === 'youtube') {
-    const YT = await loadYT();
-    const holder = document.createElement('div');
-    mount.value.replaceChildren(holder);
-    return new Promise((resolve) => {
-      const p = new YT.Player(holder, {
-        videoId: media.youtubeId, width: '100%', height: '100%',
-        playerVars: { controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, playsinline: 1, start: Math.floor(startAt) },
-        events: {
-          onReady: () => resolve({
-            play: () => p.playVideo(), pause: () => p.pauseVideo(), seek: (t) => p.seekTo(t, true),
-            time: () => p.getCurrentTime() || 0, destroy: () => p.destroy(),
-          }),
-          onStateChange: (e) => { state.playing = e.data === 1; },
-        },
-      });
-    });
+  if (media.provider !== 'file' || !media.url) {
+    throw new Error('INVALID_VIDEO_SOURCE');
   }
+
   const v = document.createElement('video');
-  v.src = media.url; v.preload = 'metadata'; v.playsInline = true; v.controls = false;
+
+  v.src = media.url;
+  v.preload = 'metadata';
+  v.playsInline = true;
+  v.controls = false;
+  v.disablePictureInPicture = true;
+  v.playbackRate = 1;
+
   mount.value.replaceChildren(v);
-  v.addEventListener('play', () => (state.playing = true));
-  v.addEventListener('pause', () => (state.playing = false));
-  v.addEventListener('ended', () => (state.playing = false));
-  await new Promise((r) => v.addEventListener('loadedmetadata', r, { once: true }));
+
+  v.addEventListener('play', () => {
+    state.playing = true;
+  });
+
+  v.addEventListener('pause', () => {
+    state.playing = false;
+  });
+
+  v.addEventListener('ended', () => {
+    state.playing = false;
+  });
+
+  v.addEventListener('ratechange', () => {
+    if (v.playbackRate !== 1) {
+      v.playbackRate = 1;
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    v.addEventListener('loadedmetadata', resolve, {
+      once: true
+    });
+
+    v.addEventListener('error', reject, {
+      once: true
+    });
+  });
+
   v.currentTime = startAt;
+
   return {
-    play: () => v.play(), pause: () => v.pause(), seek: (t) => { v.currentTime = t; },
-    time: () => v.currentTime, destroy: () => { v.pause(); v.removeAttribute('src'); v.load(); },
+    play: () => v.play(),
+    pause: () => v.pause(),
+
+    seek: (t) => {
+      v.currentTime = Math.max(0, t);
+    },
+
+    time: () => v.currentTime,
+
+    destroy: () => {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
   };
 }
 
@@ -91,7 +187,19 @@ function applyView(r) {
 async function initPlayer() {
   await nextTick();
   const gate = nextPending();
-  const resume = Math.max(0, Math.min(state.maxPos, gate ? gate.at : state.maxPos) - 3);
+
+const retryFrom = data.value.session?.retry?.from;
+
+const resume = retryFrom !== null &&
+  retryFrom !== undefined
+    ? retryFrom
+    : Math.max(
+        0,
+        Math.min(
+          state.maxPos,
+          gate ? gate.at : state.maxPos
+        ) - 3
+      );
   player = await createPlayer(data.value.video, resume);
   state.time = resume;
   tickTimer = setInterval(onTick, 400);
@@ -101,21 +209,102 @@ async function initPlayer() {
 async function sendBeat(pos) {
   try { await api.post(`/videos/${id}/heartbeat`, { position: pos }); } catch {}
 }
-function stopQuizTimer() { clearInterval(quizTimer); quizTimer = null; }
-function startQuizTimer() {
-  stopQuizTimer(); quiz.left = 60;
-    quizTimer = setInterval(() => {
-        quiz.left -= 1;
-            if (quiz.left <= 0) { stopQuizTimer(); if (!quiz.result) submitAnswer(true); }
-              }, 1000);
-              }
+
+function stopQuizTimer() {
+  clearInterval(quizTimer);
+  quizTimer = null;
+}
+
+function updateQuizTime() {
+  if (!quiz.expiresAt || quiz.result) return;
+
+  const remaining = Math.max(
+    0,
+    quiz.expiresAt - Date.now()
+  );
+
+  quiz.left = Math.ceil(remaining / 1000);
+
+  if (remaining <= 0) {
+    stopQuizTimer();
+    submitAnswer(true);
+  }
+}
+
+
+
+function stopQuizTimer() {
+  clearInterval(quizTimer);
+  quizTimer = null;
+}
+
+function startQuizTimer(expiresAt) {
+  stopQuizTimer();
+
+  quiz.expiresAt = new Date(expiresAt).getTime();
+
+  const update = () => {
+    const remaining = Math.max(
+      0,
+      quiz.expiresAt - Date.now()
+    );
+
+    quiz.left = Math.ceil(remaining / 1000);
+
+    if (remaining <= 0) {
+      stopQuizTimer();
+
+      if (!quiz.result && !quiz.busy) {
+        submitAnswer(true);
+      }
+    }
+  };
+
+  update();
+
+  quizTimer = setInterval(update, 200);
+}
+
 async function openQuiz(cp) {
+  if (active.value) return;
+
   player.pause();
   player.seek(cp.at);
-  await sendBeat(cp.at);              // السيرفر لازم يعرف إنه وصل للنقطة دي
-  quiz.choice = null; quiz.result = null;
+
+  await sendBeat(cp.at);
+
   active.value = cp;
-  startQuizTimer();
+
+  quiz.choice = null;
+  quiz.result = null;
+  quiz.feedback = '';
+  quiz.attemptsUsed = 0;
+
+  try {
+    const { data: r } = await api.post(
+      `/videos/${id}/checkpoints/${cp.id}/open`
+    );
+
+    if (r.alreadyCorrect) {
+      answered.value = new Set([
+        ...answered.value,
+        cp.id
+      ]);
+
+      active.value = null;
+      player.play();
+      return;
+    }
+
+    quiz.attemptsUsed = r.attemptsUsed || 0;
+
+    startQuizTimer(r.expiresAt);
+
+  } catch (e) {
+    error.value = errText(errCode(e));
+    active.value = null;
+    player.pause();
+  }
 }
 
 function onTick() {
@@ -127,25 +316,89 @@ function onTick() {
   if (state.playing) state.maxPos = Math.max(state.maxPos, t);
   if (!gate && !state.completed && !state.finishing && !state.finishFailed && t >= state.duration - 1.5) finish();
 }
+
+
 async function submitAnswer(timedOut = false) {
-  if (quiz.busy || quiz.result) return;
+  if (quiz.busy || quiz.result || !active.value) return;
+
   if (!timedOut && quiz.choice === null) return;
-  stopQuizTimer();
+
   quiz.busy = true;
+
   try {
-    const { data: r } = await api.post(`/videos/${id}/checkpoints/${active.value.id}/answer`, { choice: timedOut ? null : quiz.choice, timedOut });
-    quiz.result = r;
-    if (r.correct) answered.value = new Set([...answered.value, active.value.id]);
-  } catch (e) { error.value = errText(errCode(e)); }
-  finally { quiz.busy = false; }
+    const { data: r } = await api.post(
+      `/videos/${id}/checkpoints/${active.value.id}/answer`,
+      {
+        choice: timedOut ? null : quiz.choice,
+        timedOut
+      }
+    );
+
+    quiz.attemptsUsed = r.attemptsUsed ??
+      quiz.attemptsUsed;
+
+    if (r.correct) {
+      stopQuizTimer();
+      quiz.result = r;
+
+      answered.value = new Set([
+        ...answered.value,
+        active.value.id
+      ]);
+
+      return;
+    }
+
+    if (r.final) {
+      stopQuizTimer();
+      quiz.result = r;
+      return;
+    }
+
+    quiz.feedback = L(
+      'الإجابة غير صحيحة. لديك محاولة أخيرة.',
+      'Incorrect answer. You have one attempt remaining.'
+    );
+
+    quiz.choice = null;
+
+  } catch (e) {
+    error.value = errText(errCode(e));
+  } finally {
+    quiz.busy = false;
+  }
 }
 
 function afterQuiz() {
-  const cp = active.value, r = quiz.result;
+  if (!quiz.result) return;
+
+  const cp = active.value;
+  const result = quiz.result;
+
+  if (result.permanentlyFailed) {
+    error.value = L(
+      'لم يتم اجتياز السؤال بعد إعادة المحاولة. تواصلي مع الدعم.',
+      'This checkpoint was not passed after the permitted retry. Contact support.'
+    );
+    return;
+  }
+
   active.value = null;
-  player.seek(r.correct ? cp.at : r.rewindTo ?? cp.from); // غلط → يعيد الجزء
+
+  quiz.result = null;
+  quiz.choice = null;
+  quiz.feedback = '';
+
+  if (result.correct) {
+    player.seek(cp.at);
+  } else {
+    player.seek(result.rewindTo);
+  }
+
   player.play();
 }
+
+
 
 async function finish() {
   state.finishing = true;
@@ -207,30 +460,113 @@ stopQuizTimer();
         <template v-else>
           <div class="player-frame">
             <div ref="mount" class="player-mount"></div>
-            <div class="shield" @click="toggle"></div>
+            <div class="shield" @click="toggle"></div></div>
 
-            <div v-if="active" class="quiz-overlay">
-              <div class="quiz-card">
-                <span class="eyebrow">{{ L('سؤال سريع', 'QUICK CHECK') }}</span>
-                <span v-if="!quiz.result" class="badge" style="margin-inline-start: 8px">⏱ {{ quiz.left }}s</span>
-                <h3>{{ active.question }}</h3>
-                <div class="no-copy" @copy.prevent @cut.prevent @contextmenu.prevent @dragstart.prevent @selectstart.prevent>
-                    ... السؤال والاختيارات ...
-                    </div>9
-                <label v-for="(o, i) in active.options" :key="i" class="quiz-opt" :class="{ chosen: quiz.choice === i }">
-                  <input v-model="quiz.choice" type="radio" :value="i" :disabled="!!quiz.result" /> {{ o }}
-                </label>
-                <button v-if="!quiz.result" class="btn block" :disabled="quiz.choice === null || quiz.busy" @click="submitAnswer()">{{ L('تأكيد الإجابة', 'Submit answer') }}</button>
-                <template v-else>
-                  <div class="alert" :class="quiz.result.correct ? 'ok' : 'error'">
-                    <template v-if="quiz.result.correct">✓ {{ L('إجابة صحيحة.', 'Correct.') }} {{ quiz.result.explanation }}</template>
-                    <template v-else>{{ L('مش دقيق. هنرجّعك لبداية الجزء تتفرج عليه تاني وبعدين تجرّب.', 'Not quite. We will take you back to rewatch this part, then you can try again.') }}</template>
-                  </div>
-                  <button class="btn block" @click="afterQuiz">{{ quiz.result.correct ? L('كمّل الفيديو', 'Continue') : L('أعد الجزء', 'Rewatch this part') }}</button>
-                </template>
-              </div>
-            </div>
-          </div>
+            
+
+          
+<div v-if="active" class="quiz-overlay">
+  <div
+    class="quiz-card no-copy"
+    @copy.prevent
+    @cut.prevent
+    @contextmenu.prevent
+    @dragstart.prevent
+    @selectstart.prevent
+  >
+    <span class="eyebrow">
+      {{ L('سؤال سريع', 'QUICK CHECK') }}
+    </span>
+
+    <div class="quiz-status">
+      <span class="badge">
+        ⏱ {{ quiz.left }}s
+      </span>
+
+      <span class="muted">
+        {{ L('المحاولات', 'Attempts') }}:
+        {{ quiz.attemptsUsed }}/2
+      </span>
+    </div>
+
+    <h3>{{ active.question }}</h3>
+
+    <label
+      v-for="(o, i) in active.options"
+      :key="i"
+      class="quiz-opt"
+      :class="{ chosen: quiz.choice === i }"
+    >
+      <input
+        v-model="quiz.choice"
+        type="radio"
+        :value="i"
+        :disabled="!!quiz.result || quiz.busy"
+      />
+      {{ o }}
+    </label>
+
+    <div v-if="quiz.feedback" class="alert error">
+      {{ quiz.feedback }}
+    </div>
+
+    <button
+      v-if="!quiz.result"
+      class="btn block"
+      :disabled="quiz.choice === null || quiz.busy"
+      @click="submitAnswer()"
+    >
+      {{
+        quiz.busy
+          ? L('جارٍ التحقق...', 'Checking...')
+          : L('تأكيد الإجابة', 'Submit answer')
+      }}
+    </button>
+
+    <template v-if="quiz.result">
+      <div
+        class="alert"
+        :class="quiz.result.correct ? 'ok' : 'error'"
+      >
+        <template v-if="quiz.result.correct">
+          ✓ {{ L('إجابة صحيحة.', 'Correct.') }}
+          {{ quiz.result.explanation }}
+        </template>
+
+        <template v-else-if="quiz.result.retrySegment">
+          {{
+            L(
+              'انتهت المحاولتان. أعيدي مشاهدة آخر 30 ثانية مرة واحدة.',
+              'Attempts ended. Rewatch the previous 30 seconds once.'
+            )
+          }}
+        </template>
+
+        <template v-else>
+          {{
+            L(
+              'لم يتم اجتياز السؤال بعد إعادة المحاولة.',
+              'The checkpoint was not passed after the retry.'
+            )
+          }}
+        </template>
+      </div>
+
+      <button
+        v-if="!quiz.result.permanentlyFailed"
+        class="btn block"
+        @click="afterQuiz"
+      >
+        {{
+          quiz.result.correct
+            ? L('كمّلي الفيديو', 'Continue')
+            : L('إعادة مشاهدة الجزء', 'Rewatch segment')
+        }}
+      </button>
+    </template>
+  </div>
+</div>
+
 
           <div class="controls">
             <button class="btn ghost sm" @click="toggle">{{ state.playing ? '⏸' : '▶' }}</button>
@@ -252,6 +588,48 @@ stopQuizTimer();
     </div>
     
   </section>
+  <section class="card-panel ai-lesson-panel">
+
+  <span class="eyebrow">
+    SKILLSWAP AI INTELLIGENCE
+  </span>
+
+  <h2>
+    AI Learning Companion
+  </h2>
+
+  <button
+    class="btn"
+    @click="generateSummary"
+    :disabled="aiLoading"
+  >
+    إنشاء ملخص الدرس
+  </button>
+
+  <button
+    class="btn ghost"
+    @click="generateFlashcards"
+    :disabled="aiLoading"
+  >
+    إنشاء بطاقات المذاكرة
+  </button>
+
+  <div v-if="aiResult" class="soft-note">
+
+    <h3>{{ aiResult.title || 'AI Learning Result' }}</h3>
+
+    <p>{{ aiResult.overview }}</p>
+
+    <div
+      v-for="(point, i) in aiResult.key_points || []"
+      :key="i"
+    >
+      {{ point }}
+    </div>
+
+  </div>
+
+</section>
 </template>
 
 <style scoped>
@@ -260,6 +638,30 @@ stopQuizTimer();
 .player-frame { position: relative; aspect-ratio: 16 / 9; background: #0f1330; border-radius: 14px; overflow: hidden; margin-top: 12px; }
 .player-mount, .player-mount :deep(iframe), .player-mount :deep(video) { position: absolute; inset: 0; width: 100%; height: 100%; }
 .shield { position: absolute; inset: 0; z-index: 2; cursor: pointer; }
+
+.no-copy {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.quiz-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.quiz-card {
+  max-height: 95%;
+  overflow-y: auto;
+}
+
+                    .quiz-opt {
+                      user-select: none;
+                        -webkit-user-select: none;
+                        }
+                        
 .quiz-overlay { position: absolute; inset: 0; z-index: 3; background: rgba(15, 19, 48, .88); display: grid; place-items: center; padding: 14px; overflow: auto; }
 .quiz-card { background: #fff; border-radius: 14px; padding: 18px; width: min(560px, 100%); }
 .quiz-opt { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; cursor: pointer; font-weight: 500; }

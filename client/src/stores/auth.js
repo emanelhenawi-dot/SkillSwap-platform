@@ -2,15 +2,12 @@ import { defineStore } from 'pinia';
 
 import api from '../services/api';
 
-
 export const homeFor = (role) => {
-
   if (role === 'admin') return '/admin';
 
   if (role === 'parent') return '/parent';
 
-  return '/app';
-
+  return '/videos';
 };
 
 

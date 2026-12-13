@@ -211,7 +211,9 @@ def analyze(*, title: str, language: str, youtube_id: Optional[str] = None, url:
               "transcript_source": "creator" if transcript else None, "warnings": []}
 
     try:
-        result["duration_sec"] = round(probe_duration(src, is_yt,local))
+        result["duration_sec"] = round(
+    probe_duration(src, is_yt)
+)
         result["duration_source"] = "probe"
     except AnalysisError as e:
         if not duration_hint:

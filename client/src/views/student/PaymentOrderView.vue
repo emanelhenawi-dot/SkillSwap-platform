@@ -10,6 +10,9 @@ const route = useRoute();
 const router = useRouter();
 const order = ref(null);
 const error = ref('');
+const paymentReturned = computed(
+  () => route.query.payment === 'return'
+);
 let timer;
 const money = v => new Intl.NumberFormat(isAr.value ? 'ar-EG' : 'en-EG', { style: 'currency', currency: 'EGP', maximumFractionDigits: 2 }).format(v || 0);
 const providerName = computed(() => order.value?.provider === 'paymob' ? 'Paymob' : 'Fawry');
@@ -30,7 +33,20 @@ onUnmounted(() => clearInterval(timer));
   <section class="page-wrap" v-if="order">
     <div class="page-heading">
       <span class="eyebrow">{{ L('المحفظة / حالة الدفع', 'CREDIT WALLET / PAYMENT STATUS') }}</span>
-      <h1>{{ order.status === 'paid' ? L('تم تأكيد الدفع.', 'Payment confirmed.') : order.status === 'pending' ? L('أكملي عملية الدفع.', 'Complete your payment.') : L('حالة طلب الدفع', 'Payment order status') }}</h1>
+      <h1>
+  {{
+    order.status === 'paid'
+      ? L('تم تأكيد الدفع.', 'Payment confirmed.')
+      : order.status === 'pending' && paymentReturned
+        ? L(
+            'في انتظار تأكيد الدفع.',
+            'Waiting for payment confirmation.'
+          )
+        : order.status === 'pending'
+          ? L('أكمل عملية الدفع.', 'Complete your payment.')
+          : L('حالة طلب الدفع', 'Payment order status')
+  }}
+</h1>
       <p>{{ L('طريقة الدفع:', 'Payment provider:') }} {{ providerName }}</p>
     </div>
     <div v-if="error" class="alert error">{{ error }}</div>
@@ -38,19 +54,69 @@ onUnmounted(() => clearInterval(timer));
       <span class="eyebrow">{{ order.status.toUpperCase() }}</span>
       <h2>{{ order.credits }} {{ L('نقطة', 'Skill Credits') }} · {{ money(order.amountEGP) }}</h2>
       <p class="muted">{{ L('رقم الطلب:', 'Order reference:') }} <b>{{ order.reference }}</b></p>
-      <template v-if="order.status === 'pending'">
-        <div v-if="order.provider === 'paymob'" class="soft-note">
-          <b>{{ L('الدفع مستضاف وآمن لدى Paymob', 'Secure hosted payment by Paymob') }}</b>
-          <p>{{ L('اضغطي على الزر للانتقال إلى صفحة Paymob. بعد إتمام الدفع سنحدّث الرصيد تلقائيًا عند وصول تأكيد موثّق.', 'Continue to Paymob hosted checkout. Your wallet updates automatically after our server receives a verified payment confirmation.') }}</p>
-          <button class="btn block" :disabled="!order.checkoutUrl" @click="openCheckout">{{ L('الانتقال إلى Paymob', 'Continue to Paymob') }}</button>
-        </div>
-        <div v-else class="soft-note">
-          <b>{{ L('مرجع الدفع لدى فوري', 'Your Fawry payment reference') }}</b>
-          <p style="font-size:28px;font-weight:800;direction:ltr;text-align:start">{{ order.fawryReference || '—' }}</p>
-          <p>{{ L('استخدمي المرجع لإتمام الدفع لدى فوري. ستُضاف النقاط بعد وصول إشعار تأكيد الدفع إلى السيرفر.', 'Use this reference to complete payment through Fawry. Credits are added after Fawry sends a verified payment notification.') }}</p>
-        </div>
-        <p class="muted tiny">{{ L('حالة الطلب تتحدث تلقائيًا. لا تعيدي الدفع إذا كانت العملية قيد المعالجة.', 'This page checks the payment status automatically. Do not pay twice while the order is pending.') }}</p>
-      </template>
+      
+<template v-if="order.status === 'pending'">
+
+  <div v-if="paymentReturned" class="soft-note">
+    <b>
+      {{ L(
+        'طلب الدفع وصل إلى المنصة.',
+        'Payment request received.'
+      ) }}
+    </b>
+
+    <p>
+      {{ L(
+        'بوابة الدفع بتراجع العملية. الرصيد لم يتغير حتى الآن.',
+        'The payment gateway is checking the transaction. Your balance has not changed.'
+      ) }}
+    </p>
+  </div>
+
+  <template v-else>
+    <div v-if="order.provider === 'paymob'" class="soft-note">
+      <b>
+        {{ L(
+          'الدفع مستضاف وآمن لدى Paymob',
+          'Secure hosted payment by Paymob'
+        ) }}
+      </b>
+
+      <p>
+        {{ L(
+          'بعد الدفع انتظري تأكيد البوابة قبل إضافة النقاط.',
+          'Wait for verified gateway confirmation before credits are added.'
+        ) }}
+      </p>
+
+      <button
+        class="btn block"
+        :disabled="!order.checkoutUrl"
+        @click="openCheckout"
+      >
+        {{ L('الانتقال إلى Paymob', 'Continue to Paymob') }}
+      </button>
+    </div>
+
+    <div v-else class="soft-note">
+      <b>{{ L('مرجع الدفع لدى فوري', 'Fawry payment reference') }}</b>
+
+      <p style="font-size:28px;font-weight:800;direction:ltr">
+        {{ order.fawryReference || '—' }}
+      </p>
+    </div>
+  </template>
+
+  <p class="muted tiny">
+    {{
+      L(
+        'حالة الطلب تتحدث تلقائيًا. لا تعيدي الدفع أثناء الانتظار.',
+        'Payment status updates automatically. Do not submit another payment while pending.'
+      )
+    }}
+  </p>
+</template>
+
       <template v-else-if="order.status === 'paid'">
         <div class="alert ok">{{ L(`تمت إضافة ${order.credits} نقطة إلى محفظتك.`, `${order.credits} credits have been added to your wallet.`) }}</div>
       </template>

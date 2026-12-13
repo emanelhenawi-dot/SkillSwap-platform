@@ -17,28 +17,35 @@ const logout = () => {
   <header class="header">
     <div class="container">
       <RouterLink to="/" style="text-decoration: none"><AppLogo /></RouterLink>
-      <nav
+      
+<nav
   v-if="auth.user?.role === 'user'"
   class="header-nav"
 >
-
-  <RouterLink to="/app">
-    {{ $t('common.home') }}
-  </RouterLink>
-
   <RouterLink to="/videos">
-    {{ $t('common.videos') }}
+    {{ locale === 'ar' ? 'استكشاف المهارات' : 'Explore Skills' }}
   </RouterLink>
-
+<RouterLink to="/ai-studio">
+  {{ locale === 'ar' ? 'مركز AI' : 'AI Studio' }}
+</RouterLink>
   <RouterLink to="/skill-requests">
     {{ $t('requests.nav') }}
+  </RouterLink>
+
+  <RouterLink to="/app">
+    {{ locale === 'ar' ? 'لوحة حسابي' : 'Dashboard' }}
   </RouterLink>
 
   <RouterLink to="/wallet">
     {{ $t('wallet.nav') }}
   </RouterLink>
 
+  <RouterLink to="/account">
+    {{ locale === 'ar' ? 'ملفي الشخصي' : 'My Profile' }}
+  </RouterLink>
 </nav>
+
+
       <div class="actions">
         <span class="badge">🛡 {{ $t('common.ssl') }}</span>
         <LanguageSwitcher />

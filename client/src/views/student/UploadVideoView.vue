@@ -17,7 +17,7 @@ const progress = ref(0);
 const error = ref('');
 const busy = ref(false);
 
-const MAX_VIDEO = 500 * 1024 * 1024;
+const MAX_VIDEO = 5 * 1024 * 1024*1024;
 const MAX_SLIDES = 50 * 1024 * 1024;
 const ready = computed(() => form.title.trim().length >= 3 && videoFile.value && slidesFile.value && form.ownership);
 
@@ -50,28 +50,61 @@ const ERR = {
   SLIDES_REQUIRED: ['ملف السلايدز إجباري.', 'The slides file is required.'],
   OWNERSHIP_REQUIRED: ['لازم تؤكدي إن المحتوى ملكك.', 'You must confirm you own this content.'],
   INVALID_INPUT: ['العنوان لازم يكون 3 حروف على الأقل.', 'The title must be at least 3 characters.'],
-  DURATION_OUT_OF_RANGE: ['مدة الفيديو لازم تكون بين 30 ثانية و 4 ساعات.', 'Video length must be between 30 seconds and 4 hours.'],
+DURATION_OUT_OF_RANGE: ['مدة الفيديو لازم تكون ساعة على الأقل.', 'Video length must be at least 1 hour.'],
+
 };
 
 async function submit() {
   if (!ready.value) return;
   busy.value = true; error.value = ''; progress.value = 0;
-  const fd = new FormData();
-  fd.append('title', form.title);
-  fd.append('description', form.description);
-  fd.append('language', form.language);
-  fd.append('ownership', 'true');
-  if (duration.value) fd.append('durationSec', String(duration.value));
-  fd.append('video', videoFile.value);
-  fd.append('slides', slidesFile.value);
   try {
-    await api.post('/videos', fd, { onUploadProgress: (p) => { if (p.total) progress.value = Math.round((p.loaded / p.total) * 100); } });
+    const file = videoFile.value;
+    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+    const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB لكل جزء
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+    let uploadId = '';
+    let uploadedVideoFilename = '';
+
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * CHUNK_SIZE;
+      const end = Math.min(start + CHUNK_SIZE, file.size);
+      const chunkBlob = file.slice(start, end);
+
+      const cfd = new FormData();
+      if (uploadId) cfd.append('uploadId', uploadId);
+      cfd.append('index', String(i));
+      cfd.append('total', String(totalChunks));
+      cfd.append('ext', ext);
+      cfd.append('chunk', chunkBlob, `part_${i}${ext}`);
+
+      const { data } = await api.post('/videos/chunk', cfd, { timeout: 0 });
+      uploadId = data.uploadId;
+      uploadedVideoFilename = data.filename;
+      progress.value = Math.min(95, Math.round(((i + 1) / totalChunks) * 95));
+    }
+
+    const fd = new FormData();
+    fd.append('title', form.title);
+    fd.append('description', form.description);
+    fd.append('language', form.language);
+    fd.append('ownership', 'true');
+    if (duration.value) fd.append('durationSec', String(duration.value));
+    fd.append('uploadedVideoFilename', uploadedVideoFilename);
+    fd.append('videoSize', String(file.size));
+    fd.append('slides', slidesFile.value);
+
+    await api.post('/videos', fd, { timeout: 0 });
+    progress.value = 100;
     router.push('/videos');
   } catch (e) {
     const c = errCode(e);
-    error.value = ERR[c] ? L(...ERR[c]) : L('حصلت مشكلة أثناء الرفع.', 'Upload failed.');
+    const status = e?.response?.status || '';
+    const msg = e?.response?.data?.message || e?.message || '';
+    error.value = ERR[c] ? L(...ERR[c]) : `فشل الرفع: [${c || status}] ${msg}`;
   } finally { busy.value = false; }
 }
+
+
 </script>
 
 <template>

@@ -9,7 +9,9 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const VIDEO_EXT = ['.mp4', '.webm'];
 const SLIDES_EXT = ['.pdf', '.pptx'];
-export const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
+export const MAX_VIDEO_DURATION = Infinity;
+
 export const MAX_SLIDES_BYTES = 50 * 1024 * 1024;
 
 const storage = multer.diskStorage({
@@ -44,3 +46,98 @@ export function sniffOk(file) {
 }
 
 export const removeFiles = (files) => files.filter(Boolean).forEach((f) => fs.promises.unlink(f.path || path.join(UPLOAD_DIR, path.basename(f))).catch(() => {}));
+
+export const AVATAR_DIR = path.join(
+  UPLOAD_DIR,
+  'avatars'
+);
+
+fs.mkdirSync(AVATAR_DIR, {
+  recursive: true
+});
+
+const avatarStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    cb(null, AVATAR_DIR);
+  },
+
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+
+    cb(
+      null,
+      crypto.randomBytes(20).toString('hex') + ext
+    );
+  }
+});
+
+export const avatarUpload = multer({
+  storage: avatarStorage,
+
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 1
+  },
+
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+
+    const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
+
+    cb(
+      allowed.includes(ext)
+        ? null
+        : Object.assign(new Error('INVALID_AVATAR'), {
+            code: 'INVALID_AVATAR'
+          }),
+      allowed.includes(ext)
+    );
+  }
+}).single('avatar');
+
+export function sniffAvatar(file) {
+  if (!file) return false;
+
+  const fd = fs.openSync(file.path, 'r');
+  const b = Buffer.alloc(12);
+
+  try {
+    fs.readSync(fd, b, 0, 12, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const ext = path.extname(file.filename).toLowerCase();
+
+  if (ext === '.png') {
+    return b.subarray(0, 8).equals(
+      Buffer.from([
+        0x89, 0x50, 0x4e, 0x47,
+        0x0d, 0x0a, 0x1a, 0x0a
+      ])
+    );
+  }
+
+  if (ext === '.jpg' || ext === '.jpeg') {
+    return b[0] === 0xff &&
+      b[1] === 0xd8 &&
+      b[2] === 0xff;
+  }
+
+  if (ext === '.webp') {
+    return b.subarray(0, 4).toString() === 'RIFF' &&
+      b.subarray(8, 12).toString() === 'WEBP';
+  }
+
+  return false;
+}
+
+export function removeAvatar(filename) {
+  if (!filename) return;
+
+  const safeName = path.basename(filename);
+
+  fs.promises.unlink(
+    path.join(AVATAR_DIR, safeName)
+  ).catch(() => {});
+}

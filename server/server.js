@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-
+import learningRoutes from './src/routes/learning.js';
 import User from './src/models/User.js';
 
 // Routes
@@ -24,6 +24,11 @@ import fraudLabRoutes from './src/routes/fraudLab.js';
 import mediaRoutes from './src/routes/mediaStream.js';
 const app = express();
 app.set('trust proxy', 1);
+import parentLinksRouter from './src/routes/parentLinks.js';
+
+app.use('/api/parent-links', parentLinksRouter) ;
+
+
 // ==========================================
 // SECURITY
 // ==========================================
@@ -117,7 +122,10 @@ app.use(
   '/api/student',
   studentRoutes
 );
-
+app.use(
+  '/api/learning',
+  learningRoutes
+);
 
 // ==========================================
 // ADMIN
@@ -289,8 +297,8 @@ async function startServer() {
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is missing');
 
   const PORT = process.env.PORT || 5000;
-  app.listen(PORT, () => console.log(`SkillSwap API running on http://localhost:${PORT}`));
-
+  const server =app.listen(PORT, () => console.log(`SkillSwap API running on http://localhost:${PORT}`));
+server.setTimeout(0);
   await connectDb();
   console.log('MongoDB connected successfully');
   await seedAdmin();

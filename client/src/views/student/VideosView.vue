@@ -8,7 +8,7 @@ const L = (ar, en) => (locale.value === 'ar' ? ar : en);
 const tab = ref('browse');
 const videos = ref([]);
 const mine = ref([]);
-const cost = ref(1);
+
 const msg = ref('');
 const searchQuery = ref('');
 const searchResults = ref([]);
@@ -49,7 +49,7 @@ async function smartSearch() {
                                                                                 if (tab.value === 'browse') {
                                                                                     const { data } = await api.get('/videos');
                                                                                         videos.value = data.videos;
-                                                                                            cost.value = data.cost;
+                                                                                            
                                                                                               } else {
                                                                                                   mine.value = (await api.get('/videos', { params: { mine: 1 } })).data.videos;
                                                                                                     }
@@ -123,7 +123,7 @@ async function smartSearch() {
                                                                                                                                                                                                                                                                                                                                                                                                                                 <h2>{{ v.title }}</h2>
                                                                                                                                                                                                                                                                                                                                                                                                                                         <p class="muted">{{ v.creatorName }} · {{ fmt(v.durationSec) }}</p>
                                                                                                                                                                                                                                                                                                                                                                                                                                                 <p>{{ v.description }}</p>
-                                                                                                                                                                                                                                                                                                                                                                                                                                                        <span class="badge">{{ cost }} {{ L('نقطة', 'credit') }}</span>
+                                                                                                                                                                                                                                                                                                                                                                                                                                                        <span class="badge">{{ v.cost }} {{ L('نقطة', 'credits') }}</span>
                                                                                                                                                                                                                                                                                                                                                                                                                                                               </RouterLink>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                   </div>
 

@@ -1,3 +1,5 @@
+
+
 // AI_URL مثال محلي (Node و Python في نفس الـ Codespace):  http://127.0.0.1:8000/api
 const base = () => (process.env.AI_URL || 'http://127.0.0.1:8000/api').replace(/\/+$/, '');
 
@@ -57,3 +59,11 @@ export const aiAnalyzeVideo = (body) => post('/video/analyze', body, 20 * 60_000
 export const aiFraudMetrics = () => get('/fraud-lab/metrics', 15_000);
 export const aiFraudSamples = () => get('/fraud-lab/samples', 15_000);
 export const aiFraudPredict = (transaction) => post('/fraud-lab/predict', { transaction }, 30_000);
+
+export const aiLearningFeature = (body) =>
+  post(
+    '/learning/feature',
+    body,
+    120_000,
+    1
+  );

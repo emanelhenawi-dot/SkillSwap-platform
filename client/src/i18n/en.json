@@ -92,7 +92,7 @@
   },
   "admin": {
     "title": "Admin Dashboard",
-    "tabs": { "overview": "Overview", "queue": "Review Queue", "flagged": "Flagged Ratings", "users": "Users", "economy": "Economy & Simulator","payments": "Payments"},
+    "tabs": { "overview": "Overview", "queue": "Review Queue", "flagged": "Flagged Ratings", "users": "Users", "economy": "Economy & Simulator","payments": "Payments","fraud":"Fraud Lab" },
     "stats": { "users": "Students/Creators", "parents": "Parents", "minors": "Minors", "pendingVideos": "Pending videos", "flaggedRatings": "Flagged ratings", "treasury": "Treasury (points)" },
     "empty": "Nothing here.",
     "approve": "Accept",

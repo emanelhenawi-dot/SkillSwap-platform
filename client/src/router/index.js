@@ -15,6 +15,15 @@ const routes = [
     path: '/',
     redirect: '/register'
   },
+  {
+  path: '/ai-studio',
+  component: () => import(
+    '../views/student/AIStudioView.vue'
+  ),
+  meta: {
+    roles: ['user']
+  }
+},
 
   {
     path: '/register',
@@ -35,16 +44,41 @@ const routes = [
   },
 
   {
-    path: '/account',
-    component: () => import('../views/AccountView.vue'),
-    meta: { requiresAuth: true }
-  },
-
+    
+  path: '/account',
+  component: () => import('../views/AccountView.vue'),
+  meta: {
+    requiresAuth: true,
+    roles: ['user', 'parent']
+  }
+},
   {
     path: '/forgot-password',
     component: () => import('../views/ForgotPasswordView.vue'),
     meta: { guest: true }
   },
+  {
+      path: '/parent/students',
+        component: () => import(
+            '../views/parent/ParentStudentsView.vue'
+              ),
+                meta: {
+                    requiresAuth: true,
+                        roles: ['parent']
+                          }
+                          },
+
+                          {
+                            path: '/student/guardian',
+                              component: () => import(
+                                  '../views/student/GuardianView.vue'
+                                    ),
+                                      meta: {
+                                          requiresAuth: true,
+                                              roles: ['user']
+                                                }
+                                                },
+  
 
   {
     path: '/reset-password',
@@ -57,7 +91,7 @@ const routes = [
     component: () => import('../views/student/StudentHome.vue'),
     meta: { roles: ['user'] }
   },
-  { path: '/account', component: () => import('../views/AccountView.vue'), meta: { roles: ['user', 'parent'] }},
+  
   {
     path: '/wallet',
     component: () => import('../views/student/WalletView.vue'),

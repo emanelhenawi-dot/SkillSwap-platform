@@ -31,6 +31,16 @@ const userSchema = new Schema(
     },
 
     phone: String,
+    avatarPath: {
+  type: String,
+  default: null,
+  select: false
+},
+
+signupRewardGranted: {
+  type: Boolean,
+  default: false
+},
 
     nationalId: {
       type: String,
@@ -91,6 +101,39 @@ const userSchema = new Schema(
       default: 0,
       min: 0
     },
+
+learningProfile: {
+  goals: {
+    type: [String],
+    default: []
+  },
+
+  interests: {
+    type: [String],
+    default: []
+  },
+
+  skillsOffered: {
+    type: [String],
+    default: []
+  },
+
+  skillsWanted: {
+    type: [String],
+    default: []
+  },
+
+  currentLevel: {
+    type: String,
+    enum: [
+      'beginner',
+      'intermediate',
+      'advanced'
+    ],
+    default: 'beginner'
+  }
+},
+
 
     frozen: {
       type: Boolean,

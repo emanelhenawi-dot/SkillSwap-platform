@@ -3,16 +3,119 @@ import { ref, reactive, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api, { errCode } from '../services/api';
 import { useAuthStore } from '../stores/auth';
-
 const { locale } = useI18n();
 const L = (ar, en) => (locale.value === 'ar' ? ar : en);
 const auth = useAuthStore();
-
+const profileMessage = ref('');
 const data = ref(null);
 const profile = reactive({ name: '', phone: '' });
 const pw = reactive({ current: '', next: '', confirm: '' });
 const msg = reactive({ profile: '', pw: '', error: '' });
+const avatar = ref('');
+const avatarFile = ref(null);
+const avatarBusy = ref(false);
+const learningProfile = reactive({
+  goals: '',
+  interests: '',
+  skillsOffered: '',
+  skillsWanted: '',
+  currentLevel: 'beginner'
+});
 
+async function saveLearningProfile() {
+
+  try {
+
+    const split = value =>
+      value.split(',')
+        .map(x => x.trim())
+        .filter(Boolean);
+
+    await api.patch('/account/learning-profile', {
+
+      goals: split(learningProfile.goals),
+
+      interests: split(learningProfile.interests),
+
+      skillsOffered: split(learningProfile.skillsOffered),
+
+      skillsWanted: split(learningProfile.skillsWanted),
+
+      currentLevel: learningProfile.currentLevel
+
+    });
+
+    profileMessage.value =
+      'تم حفظ ملفك التعليمي بنجاح.';
+
+  } catch {
+
+    profileMessage.value =
+      'تعذر حفظ البيانات.';
+
+  }
+
+}
+async function loadAvatar() {
+  try {
+    const response = await api.get('/account/avatar', {
+      responseType: 'blob'
+    });
+
+    if (avatar.value) {
+      URL.revokeObjectURL(avatar.value);
+    }
+
+    avatar.value = URL.createObjectURL(response.data);
+  } catch {
+    avatar.value = '';
+  }
+}
+
+async function uploadAvatar() {
+  if (!avatarFile.value) return;
+
+  avatarBusy.value = true;
+  msg.error = '';
+
+  const fd = new FormData();
+  fd.append('avatar', avatarFile.value);
+
+  try {
+    await api.post('/account/avatar', fd);
+
+    await loadAvatar();
+
+    avatarFile.value = null;
+
+    msg.profile = L(
+      'تم تحديث الصورة الشخصية.',
+      'Profile picture updated.'
+    );
+  } catch (e) {
+    msg.error = errText(e);
+  } finally {
+    avatarBusy.value = false;
+  }
+}
+
+async function deleteAvatar() {
+  try {
+    await api.delete('/account/avatar');
+
+    if (avatar.value) {
+      URL.revokeObjectURL(avatar.value);
+      avatar.value = '';
+    }
+
+    msg.profile = L(
+      'تم حذف الصورة الشخصية.',
+      'Profile picture removed.'
+    );
+  } catch (e) {
+    msg.error = errText(e);
+  }
+}
 const ERR = {
   INVALID_INPUT: ['راجعي الاسم (حرفين على الأقل) ورقم الهاتف.', 'Check your name (min 2 characters) and phone number.'],
   WRONG_PASSWORD: ['كلمة المرور الحالية غير صحيحة.', 'Current password is incorrect.'],
@@ -27,6 +130,10 @@ onMounted(async () => {
     data.value = (await api.get('/account')).data;
     profile.name = data.value.profile.name;
     profile.phone = data.value.profile.phone || '';
+    if (data.value.profile.avatarAvailable) {
+        await loadAvatar();
+        }
+    
   } catch (e) { msg.error = errText(e); }
 });
 
@@ -64,6 +171,50 @@ async function changePassword() {
       <div class="card-panel">
         <h2>{{ L('البيانات الأساسية', 'Profile') }}</h2>
         <form @submit.prevent="saveProfile">
+
+        <div class="profile-avatar-section">
+          <div class="profile-avatar">
+              <img
+                    v-if="avatar"
+                          :src="avatar"
+                                alt="Profile picture"
+                                    />
+
+                                        <span v-else>
+                                              {{ profile.name.charAt(0).toUpperCase() || 'U' }}
+                                                  </span>
+                                                    </div>
+
+                                                      <div class="avatar-actions">
+                                                          <label class="btn ghost">
+                                                                {{ L('اختيار صورة', 'Choose picture') }}
+
+                                                                      <input
+                                                                              type="file"
+                                                                                      accept="image/jpeg,image/png,image/webp"
+                                                                                              hidden
+                                                                                                      @change="avatarFile = $event.target.files[0] || null"
+                                                                                                            />
+                                                          </label>
+                                                                                                                                                {{ L('حفظ الصورة', 'Save picture') }}
+                               <button
+  type="button"
+  class="btn"
+  :disabled="!avatarFile || avatarBusy"
+  @click="uploadAvatar"
+>                                                                                                                     </button>
+
+                                                                                                                                                        <button
+                                                                                                                                                              v-if="avatar"
+                                                                                                                                                                    type="button"
+                                                                                                                                                                          class="btn ghost"
+                                                                                                                                                                                @click="deleteAvatar"
+                                                                                                                                                                                    >
+                                                                                                                                                                                          {{ L('حذف الصورة', 'Remove picture') }}
+                                                                                                                                                                                              </button>
+                                                                                                                                                                                                </div>
+                                                                                                                                                                                                </div>
+
           <label>{{ L('الاسم', 'Name') }}</label>
           <input v-model="profile.name" required minlength="2" maxlength="80" />
           <label>{{ L('البريد الإلكتروني', 'Email') }}</label>
@@ -107,4 +258,76 @@ async function changePassword() {
       </div>
     </div>
   </section>
+
+<section class="card-panel">
+
+  <span class="eyebrow">PERSONALIZED AI LEARNING</span>
+
+  <h2>My Learning Profile</h2>
+
+  <label>أهدافي التعليمية</label>
+  <input v-model="learningProfile.goals"
+    placeholder="Frontend, Python, AI" />
+
+  <label>اهتماماتي</label>
+  <input v-model="learningProfile.interests"
+    placeholder="Web Development, Mathematics" />
+
+  <label>المهارات التي أستطيع تدريسها</label>
+  <input v-model="learningProfile.skillsOffered"
+    placeholder="HTML, CSS, JavaScript" />
+
+  <label>المهارات التي أريد تعلمها</label>
+  <input v-model="learningProfile.skillsWanted"
+    placeholder="Python, Machine Learning" />
+
+  <label>مستواي الحالي</label>
+
+  <select v-model="learningProfile.currentLevel">
+    <option value="beginner">Beginner</option>
+    <option value="intermediate">Intermediate</option>
+    <option value="advanced">Advanced</option>
+  </select>
+
+  <button class="btn block"
+    @click="saveLearningProfile">
+    حفظ ملفي التعليمي
+  </button>
+
+  <p>{{ profileMessage }}</p>
+
+</section>
+
 </template>
+<style scoped >.profile-avatar-section {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.profile-avatar {
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #eeeaff;
+  color: #3820bd;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}</style>
