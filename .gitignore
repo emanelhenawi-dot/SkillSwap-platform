@@ -4,3 +4,4 @@ node_modules
 server/uploads/Ai_service/creditcard.csv
 Ai_service/creditcard.csv
 Ai_service/creditcard.csv
+*.mp4
