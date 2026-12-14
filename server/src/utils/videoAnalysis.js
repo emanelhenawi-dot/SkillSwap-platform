@@ -53,7 +53,7 @@ const words = (t) => new Set(String(t).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu
 async function findSimilar(video) {
   const mine = words(video.transcript);
   if (mine.size < 30) return [];
-  const others = await Video.find({ _id: { $ne: video._id }, status: 'accepted' }).select('+transcript title').limit(300);
+  const others = await Video.find({ _id: { $ne: video._id }, status: 'accepted' }).select('+transcript title').sort('-createdAt').limit(100).lean();
   return others
     .map((o) => {
       const theirs = words(o.transcript || '');
@@ -68,16 +68,16 @@ async function findSimilar(video) {
 
 const errText = (e) => String(e?.message || e || 'unknown error').replace(/\s+/g, ' ').slice(0, 220);
 
-// التحليل كله + توليد الأسئلة: دالة واحدة بتحفظ مرة بعد كل مرحلة (من غير سباق على save)
-export async function processVideo(videoId) {
-    let video = await Video.findById(videoId).select('+transcript +filePath');
+// التحليل كله + توليد الأسئلة: دالة واحدة بتحفظ مرة بعد كل مرحلة
+export async function processVideo(videoId, { throwTransient = false } = {}) {
+  let video = await Video.findById(videoId).select('+transcript +filePath');
   if (!video) return;
   video.analysis = { status: 'running', at: new Date() };
   video.aiNotes = 'Analysis running…';
   await video.save();
 
   try {
-        const r = await aiAnalyzeVideo({
+    const r = await aiAnalyzeVideo({
       title: video.title, language: video.language,
       file_path: video.filePath ? path.join(UPLOAD_DIR, path.basename(video.filePath)) : undefined,
       transcript: video.transcript || undefined,
@@ -97,6 +97,12 @@ export async function processVideo(videoId) {
     };
     video.aiNotes = 'Analysis done';
   } catch (e) {
+    if (throwTransient && [429, 502, 503].includes(e?.status)) {
+      video.analysis = { status: 'queued', at: new Date() };
+      video.aiNotes = 'Waiting for AI service…';
+      await video.save();
+      throw e;
+    }
     console.error('Video analysis failed:', errText(e));
     video.analysis = { status: 'failed', error: errText(e), at: new Date() };
     video.aiNotes = 'Analysis failed: ' + errText(e);
@@ -117,4 +123,47 @@ export async function processVideo(videoId) {
   return video.checkpoints.length;
 }
 
-export const runInBackground = (id) => processVideo(id).catch((e) => console.error('processVideo crashed:', e));
+// ---------- طابور التحليل ----------
+const CONCURRENCY = Number(process.env.ANALYSIS_CONCURRENCY || 2);
+const queue = [];
+const queued = new Set();
+let active = 0;
+
+async function pump() {
+  while (active < CONCURRENCY && queue.length) {
+    const id = queue.shift();
+    active++;
+    (async () => {
+      try { await processWithRetry(id); }
+      catch (e) { console.error('processVideo crashed:', e); }
+      finally { queued.delete(String(id)); active--; pump(); }
+    })();
+  }
+}
+
+const TRANSIENT = new Set([429, 502, 503]);
+async function processWithRetry(id) {
+  for (let attempt = 0; ; attempt++) {
+    const n = await processVideo(id, { throwTransient: attempt < 3 }).catch((e) => {
+      if (TRANSIENT.has(e?.status) && attempt < 3) return 'retry';
+      throw e;
+    });
+    if (n !== 'retry') return n;
+    await new Promise((ok) => setTimeout(ok, 15_000 * (attempt + 1)));
+  }
+}
+
+export function runInBackground(id) {
+  const key = String(id);
+  if (queued.has(key)) return;
+  queued.add(key);
+  queue.push(id);
+  pump();
+}
+
+// لو السيرفر وقع والتحليل كان شغال، الفيديو كان بيفضل "running" للأبد. عند كل تشغيل بنرجّعه للطابور.
+export async function recoverStuckAnalyses() {
+  const stuck = await Video.find({ 'analysis.status': { $in: ['queued', 'running'] }, status: { $ne: 'accepted' } }).select('_id').lean();
+  for (const v of stuck) runInBackground(v._id);
+  if (stuck.length) console.log(`Re-queued ${stuck.length} interrupted video analyses`);
+}

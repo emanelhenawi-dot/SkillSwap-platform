@@ -58,7 +58,7 @@ async function smartSearch() {
                                                                                                     async function regenerate(v) {
                                                                                                       msg.value = L('جاري توليد الأسئلة...', 'Generating questions...');
                                                                                                         try {
-                                                                                                            const { data } = await api.post(`/videos/${v.id}/checkpoints/generate`);
+                                                                                                            const { data }=await api.post(`/videos/${v.id}/checkpoints/generate`, null, { timeout: 10 * 60 * 1000 });
                                                                                                                 msg.value = L(`تم توليد ${data.questions} سؤال.`, `${data.questions} questions generated.`);
                                                                                                                   } catch {
                                                                                                                       msg.value = L('فشل التوليد. جرّب تاني.', 'Generation failed. Try again.');

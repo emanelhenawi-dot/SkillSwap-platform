@@ -6,7 +6,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from .predict import FraudDetector
+
 
 BASE_DIR = Path(__file__).resolve().parent
 METRICS_PATH = BASE_DIR / "metrics.json"
@@ -27,14 +27,14 @@ def check_api_key(key: Optional[str]) -> None:
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 
-def get_detector() -> FraudDetector:
-    global _detector
-    if _detector is None:
-        try:
-            _detector = FraudDetector()
-        except FileNotFoundError:
-            raise HTTPException(status_code=503, detail="Fraud model is not trained yet.")
-    return _detector
+def get_detector():
+  global _detector
+  if _detector is None:
+    try:
+        from .predict import FraudDetector
+        _detector = FraudDetector()
+    except Exception as e:
+            print(f"Error loading FraudDetector: {e}")
 
 
 def read_json(path: Path):

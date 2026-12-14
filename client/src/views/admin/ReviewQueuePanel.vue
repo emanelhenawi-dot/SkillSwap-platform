@@ -64,7 +64,7 @@ async function decide(v, next) {
 }
 async function reanalyze(v) {
   busy.value = v._id; error.value = '';
-  try { v.analysis = (await api.post(`/admin/videos/${v._id}/analyze`)).data.analysis; }
+  try { v.analysis = (await api.post(`/admin/videos/${v._id}/analyze`, null, { timeout: 15 * 60 * 1000 })).data.analysis; }
   catch (e) { error.value = errCode(e); }
   finally { busy.value = ''; }
 }

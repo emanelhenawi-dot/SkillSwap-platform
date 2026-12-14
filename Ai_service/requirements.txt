@@ -2,11 +2,8 @@ fastapi
 uvicorn
 openai
 python-dotenv
-pandas
+pydantic>=2
 numpy
+pandas
 scikit-learn
 joblib
-kagglehub
-pydantic>=2.12
-pydantic
-yt-dlp

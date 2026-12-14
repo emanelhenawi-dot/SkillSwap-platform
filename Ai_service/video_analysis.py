@@ -62,7 +62,7 @@ def resolve_public_url(url: str) -> str:
             if e.code in (301, 302, 303, 307, 308) and location:
                 url = urljoin(url, location)
                 continue
-            if e.code in (403, 405):  # HEAD refused; ffmpeg will use GET
+            if e.code in (403, 405):
                 return url
             raise
     raise ValueError("Too many redirects")
@@ -112,10 +112,10 @@ def audio_window(src: str, start: float, length: float, remote: bool) -> dict:
     starts = [float(x) for x in re.findall(r"silence_start:\s*(-?[\d.]+)", text)]
     durations = [float(x) for x in re.findall(r"silence_duration:\s*([\d.]+)", text)]
     silence = sum(durations)
-    if len(starts) > len(durations):  # silence ran until the end of the window
+    if len(starts) > len(durations):
         silence += max(0.0, length - max(0.0, starts[-1]))
     return {
-        "mean_db": float(mean.group(1)) if mean else -91.0,   # no match = digital silence
+        "mean_db": float(mean.group(1)) if mean else -91.0,
         "max_db": float(peak.group(1)) if peak else -91.0,
         "silence_ratio": min(1.0, silence / length) if length else 0.0,
     }
@@ -269,7 +269,8 @@ def score_of(flags):
     return max(0, score)
 
 
-def analyze(provider, url, youtube_id, declared_duration_sec, language, transcript, _local_path=None):
+def analyze(provider, url, youtube_id, declared_duration_sec, language, transcript, file_path=None, _local_path=None):
+    local = file_path or _local_path
     tstats = transcript_stats(transcript, declared_duration_sec)
     media, yt_state, note = None, None, None
 
@@ -277,8 +278,8 @@ def analyze(provider, url, youtube_id, declared_duration_sec, language, transcri
         yt_state = youtube_state(youtube_id or "")
     else:
         try:
-            if _local_path:
-                media = analyze_media(_local_path, False, declared_duration_sec)
+            if local:
+                media = analyze_media(local, False, declared_duration_sec)
             else:
                 media = analyze_media(resolve_public_url(url or ""), True, declared_duration_sec)
         except subprocess.TimeoutExpired:

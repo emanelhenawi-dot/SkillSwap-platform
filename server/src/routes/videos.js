@@ -15,13 +15,16 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
-import { UPLOAD_DIR } from '../utils/uploads.js';
 import {
+  UPLOAD_DIR,
   upload,
-    removeFiles,
-      sniffOk,
-        MAX_SLIDES_BYTES,MAX_VIDEO_DURATION
-        } from '../utils/uploads.js';
+  removeFiles,
+  sniffOk,
+  MAX_SLIDES_BYTES,
+  MAX_VIDEO_BYTES,
+  MIN_UPLOAD_SEC,
+  chunks
+} from '../utils/uploads.js';
 import { TREASURY_MAX_POINTS } from '../config/wallet.js';
         import { mediaUrl } from '../utils/mediaToken.js';
 
@@ -43,7 +46,14 @@ const gateOf = (video, session) => {
 };
 
 import ParentLink from '../models/ParentLink.js';
-
+function calculateAge(birthDate) {
+  const b = new Date(birthDate);
+  const n = new Date();
+  let age = n.getFullYear() - b.getFullYear();
+  const m = n.getMonth() - b.getMonth();
+  if (m < 0 || (m === 0 && n.getDate() < b.getDate())) age--;
+  return age;
+}
 async function hasGuardianApproval(studentId) {
   const student = await User.findById(studentId)
     .select('birthDate');
@@ -142,62 +152,52 @@ router.get('/', wrap(async (req, res) => {
   const eco = await getEconomy();
   res.json({ cost: eco.videoCost, videos: vs.map((v) => ({ id: v._id, title: v.title, description: (v.description || '').slice(0, 160), durationSec: v.durationSec, creatorName: v.creator?.name })) });
 }));
-const chunkUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }
-}).single('chunk');
-
-// استقبال أجزاء الفيديو (Chunked Upload) لتجاوز قيد 413 في Codespaces
-router.post('/chunk', (req, res, next) => chunkUpload(req, res, (err) => {
-  if (err) return fail(res, 400, 'INVALID_FILE');
-  next();
-}), wrap(async (req, res) => {
-  const { uploadId, index, total, ext } = req.body || {};
-  const cleanExt = String(ext || '').toLowerCase();
-  if (!['.mp4', '.webm'].includes(cleanExt) || !req.file) return fail(res, 400, 'INVALID_FILE');
-
-  const safeId = /^[a-f0-9]{32}$/.test(uploadId) ? uploadId : crypto.randomBytes(16).toString('hex');
-  const filename = `${safeId}${cleanExt}`;
-  const targetPath = path.join(UPLOAD_DIR, filename);
-
-  if (Number(index) === 0) {
-    await fs.promises.writeFile(targetPath, req.file.buffer);
-  } else {
-    await fs.promises.appendFile(targetPath, req.file.buffer);
+router.put('/chunk', wrap(async (req, res) => {
+  const { uploadId, index, chunkSize, ext } = req.query;
+  try {
+    await chunks.writeChunk(req, { userId: String(req.user._id), uploadId, index, chunkSize, ext });
+    res.json({ ok: true });
+  } catch (e) {
+    if (e.code === 'INVALID_CHUNK') return fail(res, 400, 'INVALID_FILE');
+    throw e;
   }
+}));
 
-  res.json({ uploadId: safeId, filename, done: Number(index) + 1 >= Number(total) });
-}))
 router.post('/', (req, res, next) => upload(req, res, (err) => {
   if (err) return fail(res, 400, err.code === 'LIMIT_FILE_SIZE' ? 'FILE_TOO_LARGE' : 'INVALID_FILE');
   next();
 }), wrap(async (req, res) => {
   const sf = req.files?.slides?.[0];
-  const { title, description, language, ownership, durationSec: hint, uploadedVideoFilename, videoSize } = req.body || {};
+  const legacyVf = req.files?.video?.[0];
+  const { title, description, language, ownership, durationSec: hint, uploadId, ext, videoSize } = req.body || {};
 
-  // بناء بيانات ملف الفيديو المتجمّع من الـ chunks
-  let vf = req.files?.video?.[0];
-  if (!vf && uploadedVideoFilename) {
-    const safeName = path.basename(String(uploadedVideoFilename));
-    const fullPath = path.join(UPLOAD_DIR, safeName);
-    if (fs.existsSync(fullPath)) {
-      vf = { filename: safeName, path: fullPath, size: Number(videoSize) || fs.statSync(fullPath).size };
-    }
-  }
+  const reject = (code) => { removeFiles([sf, legacyVf]); return fail(res, 400, code); };
 
-  const reject = (code) => { removeFiles([vf, sf]); return fail(res, 400, code); };
-
-  if (!vf) return reject('INVALID_FILE');
+  if (!legacyVf && !uploadId) return reject('INVALID_FILE');
   if (!sf) return reject('SLIDES_REQUIRED');
   if (ownership !== 'true') return reject('OWNERSHIP_REQUIRED');
-  if (!sniffOk(vf) || !sniffOk(sf) || sf.size > MAX_SLIDES_BYTES) return reject('INVALID_FILE');
+  if (!sniffOk(sf) || sf.size > MAX_SLIDES_BYTES) return reject('INVALID_FILE');
   if (String(title || '').trim().length < 3) return reject('INVALID_INPUT');
 
   let durationSec = Math.round(Number(hint));
   if (!Number.isFinite(durationSec) || durationSec < 0) durationSec = 0;
-  if (durationSec > 0 && durationSec < 3600) {
-    return reject('DURATION_OUT_OF_RANGE');
+  if (durationSec > 0 && durationSec < MIN_UPLOAD_SEC) return reject('DURATION_OUT_OF_RANGE');
+
+  let vf = legacyVf;
+  if (!vf) {
+    try {
+      vf = await chunks.finalize({
+        userId: String(req.user._id), uploadId, ext: String(ext || ''),
+        expectedSize: Number(videoSize), destDir: UPLOAD_DIR,
+      });
+    } catch (e) {
+      removeFiles([sf]);
+      if (e.code === 'UPLOAD_INCOMPLETE') return fail(res, 409, 'UPLOAD_INCOMPLETE');
+      if (e.code === 'UPLOAD_NOT_FOUND' || e.code === 'INVALID_CHUNK') return fail(res, 400, 'INVALID_FILE');
+      throw e;
+    }
   }
+  if (!sniffOk(vf) || vf.size > MAX_VIDEO_BYTES) { removeFiles([vf, sf]); return fail(res, 400, 'INVALID_FILE'); }
 
   try {
     const video = await Video.create({
@@ -218,7 +218,6 @@ router.post('/', (req, res, next) => upload(req, res, (err) => {
     res.status(201).json({ id: video._id });
   } catch (e) { removeFiles([vf, sf]); throw e; }
 }));
-
 
 // إعادة التحليل (المبدع، قبل القبول)
 router.post('/:id/analyze', wrap(async (req, res) => {
@@ -257,18 +256,9 @@ router.get('/:id', wrap(async (req, res) => {
   });
 
   viewOf.eco = await getEconomy();
-
-res.json({
-  videos: vs.map(v => ({
-    id: v._id,
-    title: v.title,
-    description: (v.description || '').slice(0, 160),
-    durationSec: v.durationSec,
-    cost: getVideoCost(v),
-    creatorName: v.creator?.name
-  }))
-});
+  res.json(viewOf(f.video, session, f.isOwner, req.user._id));
 }));
+
 
 // بدء جلسة المشاهدة دون خصم النقاط
 router.post('/:id/start', wrap(async (req, res) => {
@@ -845,11 +835,13 @@ if (!isOwner && treasuryShare > 0) {
     });
 
   } catch (e) {
-    if (e.message === 'INSUFFICIENT_CREDITS') {
+        if (e.message === 'INSUFFICIENT_CREDITS') {
       return fail(res, 402, 'INSUFFICIENT_CREDITS');
-      if (e.message === 'TREASURY_CAP_REACHED') {
-  return fail(res, 409, 'TREASURY_CAP_REACHED');
-}
+    }
+
+    if (e.message === 'TREASURY_CAP_REACHED') {
+      return fail(res, 409, 'TREASURY_CAP_REACHED');
+    
     }
 
     if (e.message === 'WATCH_ALREADY_SETTLED') {

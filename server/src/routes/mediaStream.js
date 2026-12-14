@@ -2,6 +2,7 @@ import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
+import { pipeline } from 'stream';
 import Video from '../models/Video.js';
 import { verifyMedia } from '../utils/mediaToken.js';
 import { UPLOAD_DIR } from '../utils/uploads.js';
@@ -39,7 +40,7 @@ router.get('/:id/:kind', async (req, res) => {
     const range = req.headers.range;
     if (!range) {
       res.set('Content-Length', String(size));
-      return fs.createReadStream(file).pipe(res);
+      return pipeline(fs.createReadStream(file), res, () => {});
     }
     const m = /^bytes=(\d*)-(\d*)$/.exec(range);
     let start, end;
@@ -52,7 +53,7 @@ router.get('/:id/:kind', async (req, res) => {
       return res.sendStatus(416);
     }
     res.status(206).set({ 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) });
-    fs.createReadStream(file, { start, end }).pipe(res);
+    pipeline(fs.createReadStream(file, { start, end }), res, () => {});
   } catch (e) {
     console.error('media stream error:', e.message);
     if (!res.headersSent) res.sendStatus(500);

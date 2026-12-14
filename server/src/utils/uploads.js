@@ -2,7 +2,7 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-
+import { createChunkStore } from './chunkStore.js';
 // مكان تخزين الملفات على السيرفر (لازم يكون برّه أي فولدر بيتعمله commit أو بيتقدّم كـ static)
 export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -13,7 +13,12 @@ export const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
 export const MAX_VIDEO_DURATION = Infinity;
 
 export const MAX_SLIDES_BYTES = 50 * 1024 * 1024;
+export const MIN_UPLOAD_SEC = Number.isFinite(Number(process.env.MIN_VIDEO_SEC)) ? Number(process.env.MIN_VIDEO_SEC) : 3600;
 
+export const chunks = createChunkStore({
+  dir: path.join(UPLOAD_DIR, 'tmp'),
+  maxFileBytes: MAX_VIDEO_BYTES,
+});
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
   // اسم عشوائي: مفيش اسم من المستخدم بيدخل في المسار

@@ -49,8 +49,8 @@ async function request(method, path, body, timeoutMs, retries = 1) {
 const post = (path, body, timeoutMs, retries) => request('POST', path, body, timeoutMs, retries);
 const get = (path, timeoutMs, retries) => request('GET', path, undefined, timeoutMs, retries);
 
-export const aiChat = (body) => post('/chat', body, 30_000);
-export const aiGenerateQuiz = (body) => post('/quiz/generate', body, 120_000);
+export const aiChat = (body) => post('/chat', body, 60_000);
+export const aiGenerateQuiz = (body) => post('/quiz/generate', body, 5*120_000);
 export const aiInterpretSearch = (body) => post('/search/interpret', body, 30_000);
 // تحليل الفيديو (تحميل صوت + تفريغ) ممكن ياخد دقايق، من غير retry عشان ما يتكررش الشغل
 export const aiAnalyzeVideo = (body) => post('/video/analyze', body, 20 * 60_000, 0);

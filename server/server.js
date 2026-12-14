@@ -22,6 +22,8 @@ import skillRequestRoutes from './src/routes/skillRequests.js';
 import paymentWebhookRoutes from './src/routes/paymentWebhooks.js';
 import fraudLabRoutes from './src/routes/fraudLab.js';
 import mediaRoutes from './src/routes/mediaStream.js';
+import { recoverStuckAnalyses } from './src/utils/videoAnalysis.js';
+import { chunks } from './src/utils/uploads.js';
 const app = express();
 app.set('trust proxy', 1);
 import parentLinksRouter from './src/routes/parentLinks.js';
@@ -34,11 +36,14 @@ app.use('/api/parent-links', parentLinksRouter) ;
 // ==========================================
 
 app.use(helmet());
+const ALLOWED_ORIGINS = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',').map((x) => x.trim().replace(/\/+$/, '')).filter(Boolean);
 
 app.use(cors({
-  origin: process.env.CLIENT_URL || 'https://sturdy-halibut-r7xjrqpp7ggx3wjxg-5173.app.github.dev',
+  origin: (origin, cb) => cb(null, !origin || ALLOWED_ORIGINS.includes(origin)),
   credentials: true
 }));
+
 
 app.use(express.json({
   limit: '1mb'
@@ -296,14 +301,29 @@ async function startServer() {
   if (!process.env.MONGO_URI) throw new Error('MONGO_URI is missing');
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is missing');
 
-  const PORT = process.env.PORT || 5000;
-  const server =app.listen(PORT, () => console.log(`SkillSwap API running on http://localhost:${PORT}`));
-server.setTimeout(0);
+    const PORT = process.env.PORT || 5000;
+  const server = app.listen(PORT, () => console.log(`SkillSwap API running on http://localhost:${PORT}`));
+  server.setTimeout(0);
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  const shutdown = (sig) => {
+    console.log(`${sig} received, shutting down…`);
+    server.close(() => mongoose.connection.close().finally(() => process.exit(0)));
+    setTimeout(() => process.exit(0), 30_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
   await connectDb();
   console.log('MongoDB connected successfully');
   await seedAdmin();
-}
 
+  await recoverStuckAnalyses().catch((e) => console.error('recoverStuckAnalyses:', e.message));
+  const sweep = () => chunks.sweep().then((n) => n && console.log(`Removed ${n} abandoned upload parts`)).catch(() => {});
+  sweep();
+  setInterval(sweep, 60 * 60 * 1000).unref();
+}
 startServer().catch((e) => {
   console.error('Failed to start SkillSwap:', e);
   process.exit(1);

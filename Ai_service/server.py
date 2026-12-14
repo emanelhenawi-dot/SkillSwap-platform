@@ -11,8 +11,11 @@ import json
 import uuid
 import time
 import random
+import subprocess
+import tempfile
+
 from collections import OrderedDict
-from typing import Optional, List
+from typing import Optional, List, Literal
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -22,10 +25,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from openai import OpenAI
-import video_analysis
 import threading
-from fraud_detection import analysis
+import video_analyzer
+from concurrent.futures import ThreadPoolExecutor
 from learning_features import generate_feature, FEATURES
+
 PROVIDER = os.getenv("PROVIDER", "groq")
 PLATFORM_KEY = os.getenv("PLATFORM_KEY", "")
 if not PLATFORM_KEY:
@@ -41,17 +45,22 @@ PROVIDERS = {
 cfg = PROVIDERS[PROVIDER]
 if not cfg["api_key"]:
     raise SystemExit(f"API key for provider '{PROVIDER}' is not set.")
-client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"], timeout=60, max_retries=2)
+client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"], timeout=90, max_retries=2)
 MODEL = os.getenv("MODEL", cfg["model"])
 
-# الخدمة دي server-to-server بس (من Node)، فمفيش CORS عمداً
+# gpt-oss نموذج "تفكير": التفكير بيتحسب من max_tokens فلازم نخلّيه low ونوسّع الحد
+IS_REASONING = "gpt-oss" in MODEL.lower()
+
+
+def llm_extra() -> dict:
+    return {"extra_body": {"reasoning_effort": os.getenv("REASONING_EFFORT", "low")}} if (PROVIDER == "groq" and IS_REASONING) else {}
+
 app = FastAPI(title="SkillSwap AI")
-api = APIRouter()  # mounted twice below: "/x" and "/api/x"
+api = APIRouter()
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_handler(_req: Request, exc: RequestValidationError):
-    # detail كـ نص واضح بدل list of objects (ده اللي كان بيظهر [object Object])
     msgs = [f"{'.'.join(str(p) for p in e['loc'][1:])}: {e['msg']}" for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": "; ".join(msgs)[:300]})
 
@@ -63,7 +72,7 @@ def check_key(key: Optional[str]) -> None:
 
 @api.get("/health")
 def health():
-    return {"status": "ok", "provider": PROVIDER, "model": MODEL, "tools": analysis.tools_status()}
+    return {"status": "ok", "provider": PROVIDER, "model": MODEL, "tools": video_analyzer.tools_status()}
 
 
 # ======================= Tutor chat =======================
@@ -93,7 +102,6 @@ When the user asks about a lesson:
 Reply in the student's language.
 Keep explanations organized and age appropriate.
 """
-
 
 MINOR_RULES = """The student is under 18: keep everything age-appropriate, never ask for or accept personal
 contact details, photos, locations or social accounts, and steer unsafe or off-topic requests back to learning."""
@@ -141,7 +149,7 @@ def chat(body: ChatIn, x_api_key: Optional[str] = Header(default=None)):
 
     messages = [{"role": "system", "content": system}] + history + [{"role": "user", "content": body.message}]
     try:
-        resp = client.chat.completions.create(model=MODEL, messages=messages, temperature=0.5, max_tokens=700)
+        resp = client.chat.completions.create(model=MODEL, messages=messages, temperature=0.5, max_tokens=1500, **llm_extra())
     except Exception as e:
         print("provider error:", e)
         raise HTTPException(status_code=502, detail="AI provider error")
@@ -165,14 +173,8 @@ class QuizIn(BaseModel):
     chunks: List[Chunk] = Field(min_length=1, max_length=10)
 
 
-def call_json(prompt: str) -> Optional[dict]:
-    kwargs = dict(model=MODEL, messages=[{"role": "user", "content": prompt}],
-                  temperature=0.4, max_tokens=600)
-    try:
-        resp = client.chat.completions.create(response_format={"type": "json_object"}, **kwargs)
-    except Exception:
-        resp = client.chat.completions.create(**kwargs)  # بعض المزوّدين ما بيدعموش JSON mode
-    text = resp.choices[0].message.content or ""
+def _parse_json(text: str) -> Optional[dict]:
+    text = re.sub(r"```(?:json)?", "", text or "").strip()
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         return None
@@ -180,6 +182,24 @@ def call_json(prompt: str) -> Optional[dict]:
         return json.loads(m.group(0))
     except json.JSONDecodeError:
         return None
+
+
+def call_json(prompt: str, max_tokens: int = 2000) -> Optional[dict]:
+    base = dict(model=MODEL, messages=[{"role": "user", "content": prompt}], temperature=0.4, max_tokens=max_tokens)
+    attempts = [dict(response_format={"type": "json_object"}, **llm_extra()), {}]
+    last_err = None
+    for extra in attempts:
+        try:
+            resp = client.chat.completions.create(**base, **extra)
+        except Exception as e:
+            last_err = e
+            continue
+        parsed = _parse_json(resp.choices[0].message.content or "")
+        if parsed is not None:
+            return parsed
+    if last_err:
+        raise last_err
+    return None
 
 
 def clean(q: dict) -> Optional[dict]:
@@ -193,7 +213,7 @@ def clean(q: dict) -> Optional[dict]:
     if len(opts) != 4 or len(set(opts)) != 4 or not 0 <= ci < 4 or not question or not all(opts):
         return None
     correct = opts[ci]
-    random.shuffle(opts)  # النماذج بتحط الصح غالباً في أول خيارين
+    random.shuffle(opts)
     return {"question": question[:300], "options": [o[:200] for o in opts],
             "correct_index": opts.index(correct), "explanation": explanation[:400]}
 
@@ -212,12 +232,12 @@ EXCERPT:
 <<<
 {text}
 >>>"""
-    for _ in range(2):  # محاولتين لكل جزء
+    for attempt in range(3):
         try:
-            q = call_json(prompt)
+            q = call_json(prompt, max_tokens=1500)
         except Exception as e:
-            print("quiz error:", e)
-            time.sleep(2)
+            print("quiz error:", repr(e)[:200])
+            time.sleep(2 * (attempt + 1))
             continue
         if q and (cleaned := clean(q)):
             return cleaned
@@ -227,11 +247,9 @@ EXCERPT:
 @api.post("/quiz/generate")
 def quiz_generate(body: QuizIn, x_api_key: Optional[str] = Header(default=None)):
     check_key(x_api_key)
-    questions = []
-    for ch in body.chunks:
-        q = make_question(body.title, body.language, ch.text)
-        if q:
-            questions.append({"chunk": ch.index, **q})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda ch: make_question(body.title, body.language, ch.text), body.chunks))
+    questions = [{"chunk": ch.index, **q} for ch, q in zip(body.chunks, results) if q]
     return {"questions": questions}
 
 
@@ -240,147 +258,43 @@ def reset(session_id: str, x_api_key: Optional[str] = Header(default=None)):
     check_key(x_api_key)
     SESSIONS.pop(session_id, None)
     return {"deleted": True}
-# ==========================================
-# FRAUD DETECTION INTEGRATION
-# ==========================================
 
 
-# ======================= Video pre-analysis =======================
-_ANALYSIS_SLOTS = threading.Semaphore(2)  # أقصى تحليلين في نفس الوقت عشان السيرفر ما يقعش
-
-
-
-
-# ================= FILE VIDEO ANALYSIS =================
-
-from typing import Literal
+# ======================= Video analysis =======================
+_ANALYSIS_SLOTS = threading.BoundedSemaphore(int(os.getenv("MAX_PARALLEL_ANALYSIS", "2")))
 
 
 class FileAnalyzeIn(BaseModel):
-
-    provider: Literal["file"] = "file"
-
-    file_path: str = Field(
-        min_length=1,
-        max_length=1000
-    )
-
-    declared_duration_sec: int = Field(
-        ge=30,
-        le=4 * 3600
-    )
-
+    file_path: str = Field(min_length=1, max_length=1000)
+    title: str = Field(min_length=1, max_length=200)
     language: Literal["ar", "en"] = "ar"
-
-    title: str = Field(
-        min_length=3,
-        max_length=200
-    )
-
-    transcript: str = Field(
-        default="",
-        max_length=50000
-    )
+    transcript: Optional[str] = Field(default=None, max_length=50000)
+    duration_hint: Optional[float] = Field(default=None, ge=0, le=4 * 3600)
+    declared_duration_sec: Optional[float] = Field(default=None, ge=0, le=4 * 3600)
 
 
 @api.post("/video/analyze")
-def video_analyze(
-    body: FileAnalyzeIn,
-    x_api_key: Optional[str] = Header(default=None)
-):
-
+def video_analyze(body: FileAnalyzeIn, x_api_key: Optional[str] = Header(default=None)):
     check_key(x_api_key)
 
-    if not _ANALYSIS_SLOTS.acquire(blocking=False):
-        raise HTTPException(
-            status_code=429,
-            detail="ANALYSIS_QUEUE_FULL"
-        )
-
+    if not _ANALYSIS_SLOTS.acquire(timeout=30):
+        raise HTTPException(status_code=429, detail="ANALYSIS_QUEUE_FULL")
     try:
-
-        report = video_analysis.analyze(
+        return video_analyzer.analyze(
             title=body.title,
             language=body.language,
             file_path=body.file_path,
-            transcript=body.transcript or None,
-            duration_hint=body.declared_duration_sec,
+            transcript=(body.transcript or "").strip() or None,
+            duration_hint=body.duration_hint or body.declared_duration_sec,
             client=client,
-            llm_json=call_json
+            llm_json=call_json,
         )
-
-        report["content"] = describe_content(
-    body.title,
-    body.language,
-    report.get("transcript", "")
-
-)
-
-    except video_analysis.AnalysisError as e:
-
-        raise HTTPException(
-            status_code=422,
-            detail=f"{e.code}: {e.message}"
-        )
-
+    except video_analyzer.AnalysisError as e:
+        print("analysis error:", e.code, e.message)
+        raise HTTPException(status_code=422, detail=f"{e.code}: {e.message}")
     except Exception as e:
-
-        print("Video analysis error:", repr(e))
-
-        raise HTTPException(
-            status_code=500,
-            detail="VIDEO_ANALYSIS_FAILED"
-        )
-
-    finally:
-        _ANALYSIS_SLOTS.release()
-
-    
-
-@api.post("/video/analyze")
-def video_analyze(
-    body: AnalyzeIn,
-    x_api_key: Optional[str] = Header(default=None)
-):
-    check_key(x_api_key)
-
-    if not body.file_path:
-        raise HTTPException(
-            status_code=422,
-            detail="VIDEO_FILE_REQUIRED"
-        )
-
-    if not _ANALYSIS_SLOTS.acquire(blocking=False):
-        raise HTTPException(
-            status_code=429,
-            detail="ANALYSIS_QUEUE_FULL"
-        )
-
-    try:
-        return analysis.analyze(
-            title=body.title,
-            language=body.language,
-            file_path=body.file_path,
-            transcript=body.transcript,
-            duration_hint=body.duration_hint,
-            client=client,
-            llm_json=call_json
-        )
-
-    except analysis.AnalysisError as e:
-        raise HTTPException(
-            status_code=422,
-            detail=f"{e.code}: {e.message}"
-        )
-
-    except Exception as e:
-        print("Video analysis error:", repr(e))
-
-        raise HTTPException(
-            status_code=500,
-            detail="VIDEO_ANALYSIS_FAILED"
-        )
-
+        print("Video analysis crashed:", repr(e))
+        raise HTTPException(status_code=500, detail="VIDEO_ANALYSIS_FAILED")
     finally:
         _ANALYSIS_SLOTS.release()
 
@@ -399,12 +313,8 @@ class SearchOut(BaseModel):
 
 
 @api.post("/search/interpret", response_model=SearchOut)
-def interpret_search(
-    body: SearchIn,
-    x_api_key: Optional[str] = Header(default=None)
-):
+def interpret_search(body: SearchIn, x_api_key: Optional[str] = Header(default=None)):
     check_key(x_api_key)
-
     prompt = f"""
 You are the educational search assistant for SkillSwap.
 
@@ -436,28 +346,19 @@ Return:
     "keywords": ["keyword1", "keyword2"]
 }}
 """
-
     try:
         result = call_json(prompt)
-
         if not result:
             raise ValueError("Invalid AI response")
-
         lang = result.get("language", body.language)
-
         return {
             "topic": str(result.get("topic", body.query))[:150],
             "language": lang if lang in ["ar", "en"] else body.language,
             "level": result.get("level", "beginner"),
-            "keywords": [
-                str(k)[:80]
-                for k in result.get("keywords", [])[:8]
-            ]
+            "keywords": [str(k)[:80] for k in result.get("keywords", [])[:8]]
         }
-
     except Exception as e:
         print("Search interpretation error:", e)
-
         return {
             "topic": body.query,
             "language": body.language,
@@ -465,142 +366,42 @@ Return:
             "keywords": [body.query]
         }
 
+
 # ================= LEARNING AI FEATURES =================
 
-from typing import Literal
-
-
 class LearningFeatureIn(BaseModel):
-
     feature: str = Field(min_length=2, max_length=40)
-
     language: Literal["ar", "en"] = "ar"
-
     payload: dict = Field(default_factory=dict)
 
 
 @api.post("/learning/feature")
-def learning_feature(
-    body: LearningFeatureIn,
-    x_api_key: Optional[str] = Header(default=None)
-):
-
+def learning_feature(body: LearningFeatureIn, x_api_key: Optional[str] = Header(default=None)):
     check_key(x_api_key)
-
     if body.feature not in FEATURES:
-        raise HTTPException(
-            status_code=400,
-            detail="UNSUPPORTED_FEATURE"
-        )
-
+        raise HTTPException(status_code=400, detail="UNSUPPORTED_FEATURE")
     try:
-
         result = generate_feature(
             feature=body.feature,
             payload=body.payload,
             language=body.language,
             llm_json=call_json
         )
-
         return {
             "success": True,
             "feature": body.feature,
             "result": result
         }
-
     except ValueError as e:
-
-        raise HTTPException(
-            status_code=422,
-            detail=str(e)
-        )
-
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
-
         print("Learning AI error:", repr(e))
-
-        raise HTTPException(
-            status_code=502,
-            detail="LEARNING_AI_FAILED"
-        )
-
-# ======================= Video pre-analysis (admin decision support) =======================
-import video_analysis
+        raise HTTPException(status_code=502, detail="LEARNING_AI_FAILED")
 
 
-class AnalyzeIn(BaseModel):
-    provider: str = Field(pattern="^(file|youtube)$")
-    url: Optional[str] = Field(default=None, max_length=2000)
-    youtube_id: Optional[str] = Field(default=None, max_length=20)
-    declared_duration_sec: int = Field(ge=1, le=4 * 3600)
-    language: str = "ar"
-    title: str = Field(default="", max_length=200)
-    transcript: str = Field(default="", max_length=50000)
-    file_path: Optional[str] = Field(default=None, max_length=1000)
-
-def describe_content(
-    title: str,
-    language: str,
-    transcript: str
-):
-
-    if len(transcript) < 200:
-        return None
-
-    lang = "Arabic" if language == "ar" else "English"
-
-    prompt = f"""
-Describe this educational video in {lang}.
-
-Return JSON:
-{{
-  "topic": "",
-  "level": "beginner",
-  "summary": ""
-}}
-
-Title: {title}
-
-Transcript:
-{transcript[:6000]}
-"""
-
-    try:
-
-        result = call_json(prompt)
-
-        if not result:
-            return None
-
-        return {
-            "topic": str(result.get("topic", ""))[:150],
-            "level": result.get("level", "beginner"),
-            "summary": str(result.get("summary", ""))[:500]
-        }
-
-    except Exception as e:
-
-        print("Content description error:", repr(e))
-
-        return None
-
-
-@app.post("/video/analyze")
-def video_analyze(body: AnalyzeIn, x_api_key: Optional[str] = Header(default=None)):
-    check_key(x_api_key)
-    if not (body.youtube_id or body.url or body.file_path):
-        raise HTTPException(status_code=422, detail="url is required for file videos")
-    report = video_analysis.analyze(
-        provider=body.provider, url=body.url, youtube_id=body.youtube_id, file_path=body.file_path,
-        declared_duration_sec=body.declared_duration_sec, language=body.language,
-        transcript=body.transcript,
-    )
-    report["content"] = describe_content(body)
-    return report
 app.include_router(api)
 app.include_router(api, prefix="/api")
 
-# Fraud lab: mounted at "/fraud-lab" and "/api/fraud-lab" (Node uses AI_URL ending in /api)
 from fraud_detection.api import router as fraud_router
 app.include_router(fraud_router)
 app.include_router(fraud_router, prefix="/api")
