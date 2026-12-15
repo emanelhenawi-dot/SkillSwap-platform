@@ -121,7 +121,23 @@ const routes = [
     component: () => import('../views/student/WatchView.vue'),
     meta: { roles: ['user'] }
   },
+  {
+    path: '/creators/:id',
+    component: () => import('../views/student/CreatorProfileView.vue'),
+    meta: { roles: ['user'] }
+  },
 
+  {
+    path: '/live',
+    component: () => import('../views/student/LiveSessionsView.vue'),
+    meta: { roles: ['user'] }
+  },
+
+  {
+    path: '/live/:id',
+    component: () => import('../views/LiveRoomView.vue'),
+    meta: { requiresAuth: true, roles: ['user', 'parent', 'admin'] }
+  },
   {
     path: '/skill-requests',
     component: () => import('../views/student/SkillRequestsView.vue'),

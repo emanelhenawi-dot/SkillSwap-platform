@@ -67,3 +67,6 @@ export const aiLearningFeature = (body) =>
     120_000,
     1
   );
+
+// تحليل جلسة لايف مسجلة. ممكن ياخد دقايق، من غير retry.
+export const aiAnalyzeLive = (body) => post('/live/analyze', body, 30 * 60_000, 0);

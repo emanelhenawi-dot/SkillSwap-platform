@@ -50,6 +50,12 @@ const answerSchema = new Schema({
   }
 
 }, { _id: false });
+// خطة الأسئلة الخاصة بالطالب ده: أسئلة من البنك + وقت ظهور عشوائي + ترتيب اختيارات مخلوط
+const planSchema = new Schema({
+  cp: { type: Schema.Types.ObjectId, required: true },
+  at: { type: Number, required: true },
+  perm: { type: [Number], default: [0, 1, 2, 3] }
+}, { _id: false });
 
 const schema = new Schema({
   user: {
@@ -77,11 +83,16 @@ const schema = new Schema({
   },
 
   lastBeat: Date,
-
+  
   answers: {
     type: [answerSchema],
     default: []
   },
+  plan: {
+    type: [planSchema],
+    default: []
+  },
+
 
   completedAt: Date,
 

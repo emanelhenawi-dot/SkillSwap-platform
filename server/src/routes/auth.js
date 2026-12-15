@@ -29,7 +29,7 @@ import {
 } from '../utils/verification.js';
 
 import { protect } from '../middleware/auth.js';
-
+import { grantFirstLoginReward } from '../utils/rewards.js';
 
 const router = Router();
 
@@ -435,7 +435,7 @@ router.post('/login', wrap(async (req, res) => {
     });
 
   }
-
+  await grantFirstLoginReward(user);
 
   res.json({
 
@@ -502,41 +502,7 @@ router.post(
 
     }
 
-if (req.user.role === 'user') {
-  const dbSession = await mongoose.startSession();
-
-  try {
-    await dbSession.withTransaction(async () => {
-      const rewarded = await User.findOneAndUpdate(
-        {
-          _id: req.user._id,
-          signupRewardGranted: false
-        },
-        {
-          $inc: { points: 1 },
-          $set: { signupRewardGranted: true }
-        },
-        {
-          new: true,
-          session: dbSession
-        }
-      );
-
-      if (rewarded) {
-        await Transaction.create([{
-          user: rewarded._id,
-          type: 'signup_reward',
-          amount: 1,
-          note: 'First verified account reward'
-        }], {
-          session: dbSession
-        });
-      }
-    });
-  } finally {
-    await dbSession.endSession();
-  }
-}
+await grantFirstLoginReward(req.user);
 
     res.json({
 
@@ -658,7 +624,7 @@ router.post('/google', wrap(async (req, res) => {
     });
 
   }
-
+  await grantFirstLoginReward(user);
   res.json({
 
     token: signToken(user),

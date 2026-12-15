@@ -3,7 +3,7 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api, { errCode } from '../../services/api';
 import { useAuthStore } from '../../stores/auth';
-
+import ParentLivePanel from './ParentLivePanel.vue';
 const { t, locale } = useI18n();
 const auth = useAuthStore();
 const data = ref({ children: [], pendingChildren: [], notifications: [], liveRequests: [] });
@@ -103,7 +103,7 @@ onUnmounted(() => clearInterval(timer));
           <span v-else class="badge" :class="r.status">{{ t('parent.status.' + r.status) }}</span>
         </div>
       </div>
-
+<ParentLivePanel />
       <!-- Notifications -->
       <div class="card">
         <div class="row">

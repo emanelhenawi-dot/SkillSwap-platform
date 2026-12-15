@@ -22,6 +22,9 @@ import skillRequestRoutes from './src/routes/skillRequests.js';
 import paymentWebhookRoutes from './src/routes/paymentWebhooks.js';
 import fraudLabRoutes from './src/routes/fraudLab.js';
 import mediaRoutes from './src/routes/mediaStream.js';
+import creatorRoutes from './src/routes/creators.js';
+import liveRoutes, { startLiveSweeper } from './src/routes/live.js';
+import { recoverLiveAnalyses } from './src/utils/liveAnalysis.js';
 import { recoverStuckAnalyses } from './src/utils/videoAnalysis.js';
 import { chunks } from './src/utils/uploads.js';
 const app = express();
@@ -180,7 +183,8 @@ app.use(
   '/api/skill-requests',
   skillRequestRoutes
 );
-
+app.use('/api/creators', creatorRoutes);
+app.use('/api/live', liveRoutes);
 app.use('/api/webhooks', paymentWebhookRoutes);
 
 app.get('/', (req, res) => res.json({ success: true, message: 'API is working' }));
@@ -322,10 +326,13 @@ async function startServer() {
   await recoverStuckAnalyses().catch((e) => console.error('recoverStuckAnalyses:', e.message));
   const sweep = () => chunks.sweep().then((n) => n && console.log(`Removed ${n} abandoned upload parts`)).catch(() => {});
   sweep();
-  setInterval(sweep, 60 * 60 * 1000).unref();
+    setInterval(sweep, 60 * 60 * 1000).unref();
+  await recoverLiveAnalyses().catch((e) => console.error('recoverLiveAnalyses:', e.message));
+  startLiveSweeper();
 }
 startServer().catch((e) => {
   console.error('Failed to start SkillSwap:', e);
   process.exit(1);
 });
+
 export default app;

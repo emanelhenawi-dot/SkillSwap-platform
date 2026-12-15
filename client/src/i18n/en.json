@@ -76,7 +76,8 @@
     "child_linked": "{childName} was linked to your account.",
     "child_watched": "{childName} watched “{title}”.",
     "child_posted": "{childName} posted “{title}”.",
-    "live_request": "{childName} requested a live 1-on-1 session. Please approve or decline."
+    "live_request": "{childName} requested a live 1-on-1 session. Please approve or decline.",
+    "live_session_request": "{childName} has a live session request with {withName}. Please approve or decline it in \"Live sessions\"."
   },
   "student": {
     "welcome": "Welcome, {name}",
@@ -92,7 +93,7 @@
   },
   "admin": {
     "title": "Admin Dashboard",
-    "tabs": { "overview": "Overview", "queue": "Review Queue", "flagged": "Flagged Ratings", "users": "Users", "economy": "Economy & Simulator","payments": "Payments","fraud":"Fraud Lab" },
+    "tabs": { "overview": "Overview", "queue": "Review Queue", "flagged": "Flagged Ratings", "users": "Users", "economy": "Economy & Simulator","payments": "Payments","fraud":"Fraud Lab","live": "Live sessions" },
     "stats": { "users": "Students/Creators", "parents": "Parents", "minors": "Minors", "pendingVideos": "Pending videos", "flaggedRatings": "Flagged ratings", "treasury": "Treasury (points)" },
     "empty": "Nothing here.",
     "approve": "Accept",

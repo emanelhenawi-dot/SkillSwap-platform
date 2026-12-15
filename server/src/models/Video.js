@@ -19,7 +19,26 @@ const analysisSchema = new Schema({
   detectedLanguage: String,
   subject: String,
   level: String,
-  summary: String,
+    summary: String,
+  keyTopics: [String],
+
+  // جودة الصوت/الصورة المقاسة بـ ffmpeg
+  media: Schema.Types.Mixed,
+  mediaScore: Number,
+  mediaVerdict: String,
+
+  // دقة اللغة
+  languageMatch: Boolean,
+  languageScore: Number,
+  languageIssues: [String],
+
+  // هل الفيديو فاضي / بيضيّع وقت؟
+  substanceScore: Number,
+  wordsPerMinute: Number,
+  speechRatio: Number,
+  emptyVerdict: { type: String, enum: ['ok', 'low_value', 'empty'], default: 'ok' },
+  emptyReasons: [String],
+
   flags: [Schema.Types.Mixed],
   warnings: [String],
   similar: [{
@@ -29,9 +48,13 @@ const analysisSchema = new Schema({
   }]
 }, { _id: false });
 
+// بنك الأسئلة: كل سؤال ليه نافذة (from → to). وقت ظهوره بيتحدد عشوائي لكل طالب (WatchSession.plan)
 const checkpointSchema = new Schema({
   at: { type: Number, required: true },
   from: { type: Number, required: true },
+  to: Number,
+  source: { type: String, enum: ['creator', 'ai'], default: 'ai' },
+  chunk: Number,
   question: { type: String, required: true },
   options: {
     type: [String],

@@ -3,7 +3,10 @@ import { ref, reactive, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import api from '../../services/api';
 import ReviewQueuePanel from './ReviewQueuePanel.vue';
-const tabs = ['overview', 'queue', 'payments', 'fraud', 'flagged', 'users', 'economy'];
+import LivePanel from './LivePanel.vue';
+import PaymentsPanel from './PaymentsPanel.vue';
+import FraudLabPanel from './FraudLabPanel.vue';
+const tabs = ['overview', 'queue', 'live', 'payments', 'fraud', 'flagged', 'users', 'economy'];
 const { t } = useI18n();
 
 const tab = ref('overview');
@@ -52,6 +55,9 @@ onMounted(load);
 
   <!-- Review queue -->
 <ReviewQueuePanel v-if="tab === 'queue'" />
+
+  <!-- Live sessions -->
+  <LivePanel v-if="tab === 'live'" />
 
   <!-- Flagged ratings -->
   <div v-if="tab === 'flagged'" class="card">

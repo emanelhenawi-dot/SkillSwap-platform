@@ -76,7 +76,8 @@
     "child_linked": "تم ربط {childName} بحسابك.",
     "child_watched": "{childName} شاهد “{title}”.",
     "child_posted": "{childName} نشر “{title}”.",
-    "live_request": "{childName} طلب جلسة مباشرة 1-على-1. من فضلك وافق أو ارفض."
+    "live_request": "{childName} طلب جلسة مباشرة 1-على-1. من فضلك وافق أو ارفض.",
+    "live_session_request": "لدى {childName} طلب جلسة لايف مع {withName}. من فضلك وافق أو ارفض من قسم \"جلسات اللايف\"."
   },
   "student": {
     "welcome": "أهلاً، {name}",
@@ -92,7 +93,7 @@
   },
   "admin": {
     "title": "لوحة مدير النظام",
-    "tabs": { "overview": "نظرة عامة", "queue": "قائمة المراجعة", "flagged": "التقييمات المُبلَّغ عنها", "users": "المستخدمون", "economy": "الاقتصاد والمحاكاة","payments": "المدفوعات","fraud":"مختبر الاحتيال" },
+    "tabs": { "overview": "نظرة عامة", "queue": "قائمة المراجعة", "flagged": "التقييمات المُبلَّغ عنها", "users": "المستخدمون", "economy": "الاقتصاد والمحاكاة","payments": "المدفوعات","fraud":"مختبر الاحتيال","live": "الجلسات المباشرة" },
     "stats": { "users": "طلاب/مبدعون", "parents": "أولياء أمور", "minors": "قاصرون", "pendingVideos": "فيديوهات قيد المراجعة", "flaggedRatings": "تقييمات مشبوهة", "treasury": "الخزينة (نقاط)" },
     "empty": "لا يوجد شيء هنا.",
     "approve": "قبول",

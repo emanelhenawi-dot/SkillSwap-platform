@@ -17,10 +17,10 @@ const videos = ref([]);
 const notes = ref({});
 const busy = ref('');
 const error = ref('');
+const preview = ref({});
 
-const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fmt = (s) => `${Math.floor((s || 0) / 60)}:${String(Math.floor((s || 0) % 60)).padStart(2, '0')}`;
 const pct = (x) => `${Math.round(Number(x) * 100)}%`;
-const link = (v) => (v.provider === 'youtube' ? `https://www.youtube.com/watch?v=${v.youtubeId}` : v.url);
 
 const FLAGS = {
   LOW_RESOLUTION: (v) => [`دقة الصورة منخفضة (${v}p)`, `Low resolution (${v}p)`],
@@ -37,18 +37,21 @@ const FLAGS = {
   TRANSCRIPT_TOO_SHORT: (v) => [`النص قصير جداً بالنسبة للمدة (${v} كلمة/دقيقة)`, `Transcript is short for this length (${v} words/min)`],
   TRANSCRIPT_TOO_LONG: (v) => [`النص طويل جداً بالنسبة للمدة (${v} كلمة/دقيقة)`, `Transcript is long for this length (${v} words/min)`],
   LANGUAGE_MISMATCH: () => ['لغة النص لا تطابق لغة الفيديو المحددة', 'Transcript language does not match the chosen language'],
-  YOUTUBE_NOT_ANALYZABLE: () => ['فيديو يوتيوب: لا يمكن قياس جودة الصوت والصورة آلياً', 'YouTube video: audio/picture quality cannot be measured automatically'],
-  YOUTUBE_UNAVAILABLE: () => ['فيديو يوتيوب غير متاح أو محذوف', 'The YouTube video is unavailable'],
-  YOUTUBE_EMBED_BLOCKED: () => ['فيديو يوتيوب خاص أو التضمين ممنوع', 'The YouTube video is private or embedding is blocked'],
   MEDIA_TIMEOUT: () => ['انتهت مهلة قراءة الفيديو', 'Reading the video timed out'],
-  MEDIA_UNREADABLE: () => ['تعذّر قراءة ملف الفيديو من الرابط', 'Could not read the video from the link'],
+  MEDIA_UNREADABLE: () => ['تعذّر قراءة ملف الفيديو', 'Could not read the video file'],
+  EMPTY_VIDEO: () => ['الفيديو فاضي تقريباً (بيضيّع وقت الطلاب)', 'The video is practically empty (wastes students\' time)'],
+  LOW_VALUE_VIDEO: () => ['محتوى الفيديو ضعيف القيمة', 'Low-value content'],
 };
-const flagText = (f) => L(...(FLAGS[f.code]?.(f.value) || [f.code, f.code]));
-const flagClass = (f) => (f.level === 'bad' ? 'rejected' : f.level === 'warn' ? 'pending' : '');
-const verdictText = (v) => ({ ok: L('تبدو جيدة', 'Looks fine'), check: L('راجعي بعناية', 'Review carefully'), poor: L('مشاكل محتملة', 'Likely problems') }[v]);
-const verdictClass = (v) => ({ ok: 'approved', check: 'pending', poor: 'rejected' }[v]);
+const flagObj = (f) => (typeof f === 'string' ? { code: f, level: FLAGS[f] ? 'warn' : 'info' } : f);
+const flagText = (f) => { const o = flagObj(f); return L(...(FLAGS[o.code]?.(o.value) || [o.code, o.code])); };
+const flagClass = (f) => { const l = flagObj(f).level; return l === 'bad' ? 'rejected' : l === 'warn' ? 'pending' : ''; };
+
+const verdictText = (v) => ({ ok: L('تبدو جيدة', 'Looks fine'), check: L('راجع بعناية', 'Review carefully'), poor: L('مشاكل محتملة', 'Likely problems') }[v] || '');
+const verdictClass = (v) => ({ ok: 'approved', check: 'pending', poor: 'rejected' }[v] || '');
+const emptyText = (v) => ({ ok: L('فيديو مفيد', 'Useful video'), low_value: L('قيمة ضعيفة', 'Low value'), empty: L('فاضي / بيضيّع وقت', 'Empty / wastes time') }[v] || '');
+const emptyClass = (v) => ({ ok: 'approved', low_value: 'pending', empty: 'rejected' }[v] || '');
 const ERR = {
-  NO_QUIZ: ['لا يمكن القبول قبل وجود سؤالين على الأقل. أعيدي توليد الأسئلة أو راجعي النص.', 'Cannot accept before at least 2 questions exist.'],
+  NO_QUIZ: ['لا يمكن القبول قبل وجود سؤالين على الأقل. أعد توليد الأسئلة أو راجع النص.', 'Cannot accept before at least 2 questions exist.'],
 };
 
 async function load() {
@@ -64,9 +67,16 @@ async function decide(v, next) {
 }
 async function reanalyze(v) {
   busy.value = v._id; error.value = '';
-  try { v.analysis = (await api.post(`/admin/videos/${v._id}/analyze`, null, { timeout: 15 * 60 * 1000 })).data.analysis; }
-  catch (e) { error.value = errCode(e); }
+  try {
+    await api.post(`/admin/videos/${v._id}/analyze`, null, { timeout: 20 * 60 * 1000 });
+    await load();
+  } catch (e) { error.value = errCode(e); }
   finally { busy.value = ''; }
+}
+async function togglePreview(v) {
+  if (preview.value[v._id]) { delete preview.value[v._id]; preview.value = { ...preview.value }; return; }
+  try { preview.value = { ...preview.value, [v._id]: (await api.get(`/admin/videos/${v._id}/media`)).data }; }
+  catch (e) { error.value = errCode(e); }
 }
 watch(status, load);
 onMounted(load);
@@ -88,45 +98,85 @@ onMounted(load);
         <div>
           <b>{{ v.title }}</b>
           <span class="badge" style="margin-inline-start: 8px">{{ v.language }}</span><br />
-          <span class="muted">{{ v.creator?.name }} · {{ v.creator?.email }} · {{ fmt(v.durationSec) }}</span><br />
-          <a :href="link(v)" target="_blank" rel="noopener noreferrer">{{ L('فتح الفيديو للمعاينة', 'Open video to preview') }}</a>
+          <span class="muted">{{ v.creator?.name }} · {{ v.creator?.email }} · {{ fmt(v.durationSec) }}</span>
         </div>
-        <span v-if="v.analysis && !v.analysis.failed" class="badge" :class="verdictClass(v.analysis.verdict)">
-          {{ v.analysis.score }}/100 · {{ verdictText(v.analysis.verdict) }}
-        </span>
+        <button class="btn ghost sm" style="flex: 0; white-space: nowrap" @click="togglePreview(v)">
+          {{ preview[v._id] ? L('إخفاء المعاينة', 'Hide preview') : L('معاينة الفيديو', 'Preview video') }}
+        </button>
+      </div>
+
+      <div v-if="preview[v._id]" style="margin-top: 10px">
+        <video v-if="preview[v._id].video" :src="preview[v._id].video" controls preload="metadata"
+               style="width: 100%; max-height: 420px; background: #0f1330; border-radius: 12px"></video>
+        <a v-if="preview[v._id].slides" :href="preview[v._id].slides" target="_blank" rel="noopener noreferrer">
+          {{ L('فتح السلايدز', 'Open slides') }} {{ preview[v._id].slidesName }}
+        </a>
       </div>
 
       <h3 style="margin-top: 16px">{{ L('تحليل الذكاء الاصطناعي', 'AI pre-analysis') }}</h3>
-      <div v-if="!v.analysis" class="alert info">{{ L('التحليل قيد التنفيذ... اضغطي تحديث بعد لحظات.', 'Analysis is still running... refresh in a moment.') }}</div>
-      <div v-else-if="v.analysis.failed" class="alert error">{{ L('فشل التحليل:', 'Analysis failed:') }} {{ v.analysis.error }}</div>
+      <div v-if="!v.analysis || v.analysis.status === 'queued' || v.analysis.status === 'running'" class="alert info">
+        {{ L('التحليل قيد التنفيذ... حدّث الصفحة بعد لحظات.', 'Analysis is still running... refresh in a moment.') }}
+      </div>
+      <div v-else-if="v.analysis.status === 'failed'" class="alert error">{{ L('فشل التحليل:', 'Analysis failed:') }} {{ v.analysis.error }}</div>
       <template v-else>
-        <div v-if="v.analysis.content" class="soft-note" style="margin-bottom: 10px">
-          <b>{{ v.analysis.content.topic }}</b> · {{ v.analysis.content.level }}
-          <p>{{ v.analysis.content.summary }}</p>
+        <div class="soft-note" style="margin-bottom: 10px">
+          <span class="badge" :class="emptyClass(v.analysis.emptyVerdict)">{{ emptyText(v.analysis.emptyVerdict) }}</span>
+          <span v-if="v.analysis.substanceScore != null" class="muted tiny"> {{ L('قيمة المحتوى', 'content value') }} {{ v.analysis.substanceScore }}/100</span>
+          <ul v-if="v.analysis.emptyReasons?.length" class="tiny" style="margin: 6px 0 0">
+            <li v-for="(r, i) in v.analysis.emptyReasons" :key="i">{{ r }}</li>
+          </ul>
         </div>
-        <p v-if="!v.analysis.flags.length" class="muted">{{ L('لا توجد ملاحظات.', 'No issues found.') }}</p>
+
+        <div class="grid" style="gap: 10px">
+          <div class="soft-note" style="margin: 0">
+            <b>{{ L('جودة الصوت', 'Audio quality') }}</b>
+            <p>
+              <span v-if="v.analysis.audioOk != null" class="badge" :class="v.analysis.audioOk ? 'approved' : 'rejected'">{{ v.analysis.audioOk ? L('جيدة', 'Good') : L('ضعيفة', 'Poor') }}</span>
+              <span v-if="v.analysis.audioScore != null"> {{ Math.round(v.analysis.audioScore * 100) }}%</span>
+              <span v-if="v.analysis.media?.audio"> · {{ v.analysis.media.audio.mean_db }} dB · {{ L('صمت', 'silence') }} {{ pct(v.analysis.media.audio.silence_ratio) }}</span>
+            </p>
+            <p v-for="(i, k) in v.analysis.audioIssues" :key="k" class="tiny">• {{ i }}</p>
+            <p v-if="v.analysis.media?.height" class="muted tiny">{{ v.analysis.media.width }}×{{ v.analysis.media.height }} · {{ v.analysis.media.fps }} fps</p>
+          </div>
+          <div class="soft-note" style="margin: 0">
+            <b>{{ L('دقة اللغة', 'Language accuracy') }}</b>
+            <p>
+              {{ L('المعلنة', 'Declared') }}: {{ v.language }} · {{ L('المكتشفة', 'Detected') }}: {{ v.analysis.detectedLanguage || '—' }}
+              <span v-if="v.analysis.languageMatch != null" class="badge" :class="v.analysis.languageMatch ? 'approved' : 'rejected'">{{ v.analysis.languageMatch ? L('متطابقة', 'Match') : L('غير متطابقة', 'Mismatch') }}</span>
+            </p>
+            <p v-if="v.analysis.languageScore != null">{{ L('وضوح وسلامة اللغة', 'Language clarity') }}: <b>{{ v.analysis.languageScore }}/100</b></p>
+            <p v-for="(i, k) in v.analysis.languageIssues" :key="k" class="tiny">• {{ i }}</p>
+          </div>
+        </div>
+
+        <div v-if="v.analysis.summary" class="soft-note">
+          <b>{{ v.analysis.subject }}</b> · {{ v.analysis.level }}
+          <p>{{ v.analysis.summary }}</p>
+          <p v-if="v.analysis.keyTopics?.length" class="tiny">{{ v.analysis.keyTopics.join(' · ') }}</p>
+        </div>
+
+        <span v-if="v.analysis.mediaVerdict" class="badge" :class="verdictClass(v.analysis.mediaVerdict)">{{ v.analysis.mediaScore }}/100 · {{ verdictText(v.analysis.mediaVerdict) }}</span>
+        <p v-if="!v.analysis.flags?.length" class="muted">{{ L('لا توجد ملاحظات.', 'No issues found.') }}</p>
         <div v-for="(f, i) in v.analysis.flags" :key="i" style="margin: 4px 0">
-          <span class="badge" :class="flagClass(f)">{{ f.level }}</span> {{ flagText(f) }}
+          <span class="badge" :class="flagClass(f)">{{ flagObj(f).level }}</span> {{ flagText(f) }}
         </div>
-        <p v-if="v.analysis.media" class="muted tiny" style="margin-top: 10px">
-          {{ v.analysis.media.width }}×{{ v.analysis.media.height }} · {{ v.analysis.media.fps }} fps ·
-          <template v-if="v.analysis.media.audio">
-            {{ L('صوت', 'audio') }} {{ v.analysis.media.audio.mean_db }} dB · {{ L('صمت', 'silence') }} {{ pct(v.analysis.media.audio.silence_ratio) }} ·
-          </template>
-          <template v-if="v.analysis.media.picture">
-            {{ L('سطوع', 'brightness') }} {{ v.analysis.media.picture.brightness }} · {{ L('حدّة', 'sharpness') }} {{ v.analysis.media.picture.sharpness }}
-          </template>
-        </p>
-        <p class="muted tiny">{{ L('تم تحليل عينات من الفيديو (3 مقاطع صوت و5 لقطات) وليس كله.', 'Samples were analysed (3 audio windows and 5 frames), not the whole video.') }}</p>
+        <div v-for="(s, i) in v.analysis.similar || []" :key="'s' + i" class="muted tiny">
+          {{ L('محتوى مشابه', 'Similar content') }}: {{ s.title }} ({{ Math.round(s.score * 100) }}%)
+        </div>
+        <p v-for="(w, i) in v.analysis.warnings || []" :key="'w' + i" class="muted tiny">⚠ {{ w }}</p>
+        <p class="muted tiny">{{ L('تم تحليل عينات من الصوت والصورة (3 مقاطع صوت و5 لقطات) وليس الفيديو كله.', 'Samples were analysed (3 audio windows and 5 frames), not the whole video.') }}</p>
       </template>
       <button class="btn ghost sm" :disabled="busy === v._id" @click="reanalyze(v)">{{ L('إعادة التحليل', 'Re-run analysis') }}</button>
 
-      <h3 style="margin-top: 16px">{{ L('الأسئلة', 'Questions') }} ({{ v.checkpoints.length }}) <span class="muted tiny">{{ v.aiNotes }}</span></h3>
+      <h3 style="margin-top: 16px">{{ L('بنك الأسئلة', 'Question bank') }} ({{ v.checkpoints.length }}) <span class="muted tiny">{{ v.aiNotes }}</span></h3>
+      <p class="muted tiny">{{ L('كل طالب بياخد مجموعة وأوقات مختلفة من البنك. أسئلة المبدع ليها الأولوية.', 'Every student gets a different selection and timing from the bank. Creator questions take priority.') }}</p>
       <details v-for="(q, i) in v.checkpoints" :key="q._id" style="margin: 6px 0">
-        <summary>{{ i + 1 }}. {{ q.question }} <span class="muted tiny">@ {{ fmt(q.at) }}</span></summary>
-        <div v-for="(o, k) in q.options" :key="k" style="margin-inline-start: 18px">
-          {{ k === q.correctIndex ? '✓' : '•' }} {{ o }}
-        </div>
+        <summary>
+          {{ i + 1 }}. {{ q.question }}
+          <span class="badge" :class="q.source === 'creator' ? 'approved' : ''">{{ q.source === 'creator' ? L('مبدع', 'Creator') : 'AI' }}</span>
+          <span class="muted tiny">{{ fmt(q.from) }} → {{ fmt(q.to ?? q.at) }}</span>
+        </summary>
+        <div v-for="(o, k) in q.options" :key="k" style="margin-inline-start: 18px">{{ k === q.correctIndex ? '✓' : '•' }} {{ o }}</div>
         <p class="muted tiny" style="margin-inline-start: 18px">{{ q.explanation }}</p>
       </details>
 

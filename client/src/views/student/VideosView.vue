@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, watch, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import CreatorQuestionsEditor from '../../components/CreatorQuestionsEditor.vue';
 import api from '../../services/api';
 
 const { locale } = useI18n();
@@ -8,7 +9,8 @@ const L = (ar, en) => (locale.value === 'ar' ? ar : en);
 const tab = ref('browse');
 const videos = ref([]);
 const mine = ref([]);
-
+const creators = ref([]);
+const editing = ref(null);
 const msg = ref('');
 const searchQuery = ref('');
 const searchResults = ref([]);
@@ -50,10 +52,10 @@ async function smartSearch() {
                                                                                     const { data } = await api.get('/videos');
                                                                                         videos.value = data.videos;
                                                                                             
-                                                                                              } else {
-                                                                                                  mine.value = (await api.get('/videos', { params: { mine: 1 } })).data.videos;
-                                                                                                    }
-                                                                                                    }
+                                                                                              } else if (tab.value === 'creators') {
+    creators.value = (await api.get('/creators')).data.creators;
+} else {
+                                                                                                    }}
 
                                                                                                     async function regenerate(v) {
                                                                                                       msg.value = L('جاري توليد الأسئلة...', 'Generating questions...');
@@ -80,6 +82,7 @@ async function smartSearch() {
                                                                                                                                                     <div class="tabs">
                                                                                                                                                           <button :class="{ active: tab === 'browse' }" @click="tab = 'browse'">{{ L('تصفّح', 'Browse') }}</button>
                                                                                                                                                                 <button :class="{ active: tab === 'mine' }" @click="tab = 'mine'">{{ L('فيديوهاتي', 'My videos') }}</button>
+                                                                                                                                                                <button :class="{ active: tab === 'creators' }" @click="tab = 'creators'">{{ L('المبدعون', 'Creators') }}</button>
                                                                                                                                                                       <RouterLink to="/videos/new" class="btn sm">+ {{ L('رفع فيديو', 'Upload a video') }}</RouterLink>
                                                                                                                                                                           </div>
 
@@ -126,10 +129,17 @@ async function smartSearch() {
                                                                                                                                                                                                                                                                                                                                                                                                                                                         <span class="badge">{{ v.cost }} {{ L('نقطة', 'credits') }}</span>
                                                                                                                                                                                                                                                                                                                                                                                                                                                               </RouterLink>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                   </div>
-
+<div v-else-if="tab === 'creators'" class="grid">
+  <p v-if="!creators.length" class="muted">{{ L('لا يوجد مبدعون بعد.', 'No creators yet.') }}</p>
+  <RouterLink v-for="c in creators" :key="c.id" :to="`/creators/${c.id}`" class="card-panel" style="text-decoration: none; color: inherit">
+    <h2>{{ c.name }}</h2>
+    <span class="badge">{{ c.videos }} {{ L('فيديو', 'videos') }}</span>
+  </RouterLink>
+</div>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                       <div v-else class="card-panel">
                                                                                                                                                                                                                                                                                                                                                                                                                                                                             <div v-if="msg" class="alert info">{{ msg }}</div>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   <p v-if="!mine.length" class="muted">{{ L('لسه ما رفعتش فيديوهات.', 'You have not uploaded any videos yet.') }}</p>
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        <CreatorQuestionsEditor v-if="editing" :key="editing" :video-id="editing" />
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         <div v-for="v in mine" :key="v.id" class="list-item">
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 <div>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           <b>{{ v.title }}</b>
@@ -141,7 +151,10 @@ async function smartSearch() {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       </div>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               <div class="row" style="flex: 0">
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         <RouterLink v-if="v.status === 'accepted'" :to="`/videos/${v.id}`" class="btn ghost sm">{{ L('فتح', 'Open') }}</RouterLink>
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  <button v-else class="btn ghost sm" @click="regenerate(v)">{{ L('إعادة توليد الأسئلة', 'Regenerate questions') }}</button>
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  <template v-else>
+  <button class="btn ghost sm" @click="editing = editing === v.id ? null : v.id">{{ L('أسئلتي', 'My questions') }}</button>
+  <button class="btn ghost sm" @click="regenerate(v)">{{ L('إعادة توليد الأسئلة', 'Regenerate questions') }}</button>
+</template>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           </div>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 </div>
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     </div>

@@ -24,10 +24,13 @@ const logout = () => {
 >
   <RouterLink to="/videos">
     {{ locale === 'ar' ? 'استكشاف المهارات' : 'Explore Skills' }}
+  </RouterLink>  <RouterLink to="/live">
+    {{ locale === 'ar' ? 'لايف' : 'Live' }}
   </RouterLink>
 <RouterLink to="/ai-studio">
   {{ locale === 'ar' ? 'مركز AI' : 'AI Studio' }}
 </RouterLink>
+
   <RouterLink to="/skill-requests">
     {{ $t('requests.nav') }}
   </RouterLink>

@@ -20,34 +20,34 @@ export function splitTranscript(text, n) {
   return chunks;
 }
 
-// سؤال لكل جزء، ووقته عشوائي بعد ما الجزء يخلص (مش في الأول ولا في آخر 15 ثانية)
+// بنك أسئلة بالـ AI: سؤالين لكل جزء. وقت الظهور الفعلي بيتحدد لكل طالب لوحده (utils/quizPlan.js)
 export async function buildCheckpoints(video) {
   const D = video.durationSec;
   if (!(D >= MIN_SEC)) throw new Error('Video duration is unknown');
-  const n = Math.min(8, Math.max(2, Math.round(D / 240)), Math.floor(video.transcript.length / 150));
+  const n = Math.min(12, Math.max(3, Math.round(D / 180)), Math.floor(video.transcript.length / 150));
   if (n < 2) throw new Error('Transcript too short for quiz generation');
   const chunks = splitTranscript(video.transcript, n).filter((c) => c.length >= 40);
   const N = chunks.length;
   if (N < 2) throw new Error('Transcript too short for quiz generation');
   const { questions } = await aiGenerateQuiz({
-    title: video.title, language: video.language,
+    title: video.title, language: video.language, per_chunk: 2,
     chunks: chunks.map((text, index) => ({ index, text: text.slice(0, 6000) })),
   });
   const lo = Math.min(20, D * 0.4);
+  const len = D / N;
   return (questions || [])
     .filter((q) => Number.isInteger(q.chunk) && q.chunk >= 0 && q.chunk < N && Array.isArray(q.options) && q.options.length === 4 && q.correct_index >= 0 && q.correct_index < 4)
     .map((q) => {
-      const start = (D * q.chunk) / N;
-      const len = D / N;
+      const start = len * q.chunk;
       return {
-        at: Math.round(clamp(rand(start + len * 0.55, start + len * 0.9), lo, D - 15)),
-        from: Math.round(start),
+        source: 'ai', chunk: q.chunk,
+        from: Math.round(start), to: Math.round(start + len),
+        at: Math.round(clamp(start + len * 0.75, lo, D - 15)),
         question: q.question, options: q.options, correctIndex: q.correct_index, explanation: q.explanation || '',
       };
     })
     .sort((a, b) => a.at - b.at);
 }
-
 // تشابه المحتوى: Jaccard على كلمات النص مقابل الفيديوهات المقبولة
 const words = (t) => new Set(String(t).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 3));
 async function findSimilar(video) {
@@ -90,8 +90,13 @@ export async function processVideo(videoId, { throwTransient = false } = {}) {
       durationSource: r.duration_source, transcriptSource: r.transcript_source,
       audioOk: r.audio_ok ?? undefined, audioScore: r.audio_score ?? undefined, audioIssues: r.audio_issues || [],
       detectedLanguage: r.detected_language || undefined,
-      subject: r.subject, level: r.level, summary: r.summary,
-      flags: [...(r.flags || []), ...(r.educational === false ? ['Does not look educational'] : [])],
+      subject: r.subject, level: r.level, summary: r.summary, keyTopics: r.key_topics || [],
+      media: r.media || undefined, mediaScore: r.media_score ?? undefined, mediaVerdict: r.media_verdict || undefined,
+      languageMatch: r.language_match ?? undefined, languageScore: r.language_score ?? undefined, languageIssues: r.language_issues || [],
+      substanceScore: r.substance_score ?? undefined, wordsPerMinute: r.words_per_minute ?? undefined, speechRatio: r.speech_ratio ?? undefined,
+      emptyVerdict: r.empty_verdict || 'ok', emptyReasons: r.empty_reasons || [],
+      flags: [...(r.media_flags || []), ...(r.flags || []), ...(r.educational === false ? ['Does not look educational'] : []),
+        ...(r.empty_verdict === 'empty' ? ['EMPTY_VIDEO'] : r.empty_verdict === 'low_value' ? ['LOW_VALUE_VIDEO'] : [])],
       warnings: r.warnings || [],
       similar: await findSimilar(video).catch(() => []),
     };
@@ -112,7 +117,9 @@ export async function processVideo(videoId, { throwTransient = false } = {}) {
   // الأسئلة لازم يكون في نص ومدة. لو التحليل فشل بس المبدع كاتب النص، نكمّل.
   if (video.transcript && video.durationSec >= MIN_SEC && video.durationSec <= MAX_SEC) {
     try {
-      video.checkpoints = await buildCheckpoints(video);
+            const mine = video.checkpoints.filter((c) => c.source === 'creator');   // أسئلة المبدع ما بتتمسحش
+      const generated = await buildCheckpoints(video);
+      video.checkpoints = [...mine, ...generated];
       if (video.checkpoints.length < 2) video.aiNotes += ' · could not generate enough questions';
     } catch (e) {
       console.error('Quiz generation failed:', errText(e));

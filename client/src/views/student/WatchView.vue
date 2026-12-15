@@ -31,7 +31,7 @@ async function generateSummary() {
       language: locale.value === 'ar' ? 'ar' : 'en',
 
       payload: {
-        videoId: route.params.id
+        videoId: id
       }
 
     });
@@ -63,7 +63,7 @@ async function generateFlashcards() {
       language: locale.value === 'ar' ? 'ar' : 'en',
 
       payload: {
-        videoId: route.params.id
+        videoId: id
       }
 
     });
@@ -152,15 +152,40 @@ async function createPlayer(media, startAt) {
     });
   });
 
-  v.currentTime = startAt;
+  // ممنوع الطالب يقدّم أو يرجّع الفيديو: أي تحريك مش صادر من الكود بيتلغي ويرجع لآخر نقطة سليمة.
+  let lastGood = startAt;
+  let programmatic = false;
+  let unlockTimer = null;
+  const moveTo = (t) => {
+    const target = Math.max(0, t);
+    if (Math.abs(v.currentTime - target) < 0.01) return;
+    programmatic = true;
+    lastGood = target;
+    clearTimeout(unlockTimer);
+    unlockTimer = setTimeout(() => { programmatic = false; }, 1500);
+    v.currentTime = target;
+  };
+
+  v.addEventListener('timeupdate', () => {
+    if (!v.seeking && !programmatic && Math.abs(v.currentTime - lastGood) < 3) lastGood = v.currentTime;
+  });
+  v.addEventListener('seeking', () => {
+    if (programmatic) return;
+    if (Math.abs(v.currentTime - lastGood) > 1.2) moveTo(lastGood);
+  });
+  v.addEventListener('seeked', () => {
+    programmatic = false;
+    lastGood = v.currentTime;
+  });
+  v.addEventListener('keydown', (e) => e.preventDefault());
+
+  moveTo(startAt);
 
   return {
     play: () => v.play(),
     pause: () => v.pause(),
 
-    seek: (t) => {
-      v.currentTime = Math.max(0, t);
-    },
+    seek: (t) => moveTo(t),
 
     time: () => v.currentTime,
 
@@ -210,10 +235,6 @@ async function sendBeat(pos) {
   try { await api.post(`/videos/${id}/heartbeat`, { position: pos }); } catch {}
 }
 
-function stopQuizTimer() {
-  clearInterval(quizTimer);
-  quizTimer = null;
-}
 
 function updateQuizTime() {
   if (!quiz.expiresAt || quiz.result) return;
@@ -416,14 +437,7 @@ async function start() {
   finally { starting.value = false; }
 }
 
-const toggle = () => { if (!player || active.value) return; state.playing ? player.pause() : player.play(); };
-function seekBar(e) {                                     // رجوع للخلف فقط، مش قفز لقدّام
-  if (!player || active.value) return;
-  const r = e.currentTarget.getBoundingClientRect();
-  const ratio = (e.clientX - r.left) / r.width;
-  const target = (locale.value === 'ar' ? 1 - ratio : ratio) * state.duration;
-  if (target <= state.maxPos) player.seek(Math.max(0, target));
-}
+const toggle = () => { if (!player || active.value) return; state.playing ? player.pause() : player.play(); 
 const onHidden = () => { if (document.hidden && state.playing) player?.pause(); };  // سابت التاب → وقّف
 
 onMounted(async () => {
@@ -438,7 +452,7 @@ onBeforeUnmount(() => {
   clearInterval(tickTimer); clearInterval(beatTimer);
   try { player?.destroy(); } catch {}
 stopQuizTimer();
-});
+})};
 </script>
 
 <template>
@@ -449,7 +463,7 @@ stopQuizTimer();
       <div class="card-panel">
         <span class="eyebrow">{{ L('التعلّم / مشغّل الدرس', 'MY LEARNING / LESSON PLAYER') }}</span>
         <h1 style="margin: 6px 0 4px">{{ data.video.title }}</h1>
-        <p class="muted">{{ data.video.creatorName }} · {{ fmt(data.video.durationSec) }}</p>
+        <p class="muted"><RouterLink v-if="data.video.creatorId" :to="`/creators/${data.video.creatorId}`">{{ data.video.creatorName }}</RouterLink><template v-else>{{ data.video.creatorName }}</template> · {{ fmt(data.video.durationSec) }}</p>
 
         <div v-if="!unlocked" class="soft-note">
           <b>{{ L(`المشاهدة بتكلّف ${data.video.cost} نقطة`, `Watching costs ${data.video.cost} credit(s)`) }}</b>
@@ -460,7 +474,7 @@ stopQuizTimer();
         <template v-else>
           <div class="player-frame">
             <div ref="mount" class="player-mount"></div>
-            <div class="shield" @click="toggle"></div></div>
+            <div class="shield" @click="toggle"></div>
 
             
 
@@ -566,16 +580,16 @@ stopQuizTimer();
     </template>
   </div>
 </div>
-
+</div>
 
           <div class="controls">
             <button class="btn ghost sm" @click="toggle">{{ state.playing ? '⏸' : '▶' }}</button>
-            <div class="bar" @click="seekBar"><div class="fill" :style="{ width: pct + '%' }"></div></div>
+            <div class="bar"><div class="fill" :style="{ width: pct + '%' }"></div></div>
             <span class="muted">{{ fmt(state.time) }} / {{ fmt(state.duration) }}</span>
           </div>
 
           <div v-if="state.completed" class="alert ok">🎉 {{ L('خلّصت الدرس وجاوبت على كل الأسئلة!', 'Lesson complete — every question answered!') }}</div>
-          <p class="muted tiny">{{ L('الفيديو بيقف لو سبت التاب. ما ينفعش تتخطى سؤال.', 'Playback pauses if you leave the tab. Questions cannot be skipped.') }}</p>
+          <p class="muted tiny">{{ L('الفيديو بيقف لو سبت التاب. مينفعش تقدّم أو ترجّع الفيديو ولا تتخطى سؤال. الأسئلة بتظهر في أوقات عشوائية مختلفة لكل طالب.', 'Playback pauses if you leave the tab. You cannot skip ahead, rewind or skip a question. Questions appear at random moments that differ for every student.') }}</p>
         </template>
       </div>
 
@@ -668,7 +682,7 @@ stopQuizTimer();
 .quiz-opt.chosen { border-color: var(--primary); background: var(--soft); }
 .quiz-opt input { width: auto; }
 .controls { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
-.bar { flex: 1; height: 10px; background: var(--soft); border-radius: 999px; overflow: hidden; cursor: pointer; }
+.bar { flex: 1; height: 10px; background: var(--soft); border-radius: 999px; overflow: hidden; cursor: default; }
 .fill { height: 100%; background: var(--primary); }
 [dir='rtl'] .fill { margin-inline-start: auto; }
 </style>
