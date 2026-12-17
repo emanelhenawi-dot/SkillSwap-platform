@@ -28,12 +28,14 @@ import {
 import { TREASURY_MAX_POINTS } from '../config/wallet.js';
 import { buildPlan } from '../utils/quizPlan.js';
 import { mediaUrl } from '../utils/mediaToken.js';
-
+import { videoCostFor, splitCost } from '../utils/economy.js';
+import { ensureThumbnail } from '../utils/thumbnail.js';
+import { probeDuration } from '../utils/duration.js';
+import { uploadFeeFor, getEconomy as getEco } from '../utils/economy.js';
 const router = Router();
 router.use(protect, allow('user'));
 
 const same = (a, b) => String(a) === String(b);
-
 
 // ---------- helpers ----------
 
@@ -113,9 +115,7 @@ function viewOf(video, session, isOwner, uid) {
       durationSec: video.durationSec,
       creatorName: video.creator?.name,
       creatorId: video.creator?._id,
-      cost: Math.round(
-        ((video.durationSec || 0) / 3600) * 100
-      ) / 100,
+      cost: videoCostFor(video, eco),
 
       ...(unlocked
         ? {
@@ -143,24 +143,24 @@ function viewOf(video, session, isOwner, uid) {
 
           answered: session.answers
             .filter(a => a.correct)
-            .map(a => String(a.cp)),retry: (() => {
-  const a = session.answers.find(
-    x => x.retryRequired
-  );
+            .map(a => String(a.cp)),
+          retry: (() => {
+            const a = session.answers.find(
+              x => x.retryRequired
+            );
 
-  return a
-    ? {
-        checkpointId: String(a.cp),
-        from: a.rewatchFrom,
-        to: a.rewatchTo
-      }
-    : null;
-})(),
+            return a
+              ? {
+                  checkpointId: String(a.cp),
+                  from: a.rewatchFrom,
+                  to: a.rewatchTo
+                }
+              : null;
+          })(),
         }
       : null
   };
 }
-
 
 const getEconomy = async () => (await Setting.findOne({ key: 'economy' }))?.value ?? DEFAULT_ECONOMY;
 
@@ -175,15 +175,48 @@ async function loadVideo(req, res) {
 // ---------- list / create ----------
 router.get('/', wrap(async (req, res) => {
   if (req.query.mine) {
-        const vs = await Video.find({ creator: req.user._id }).sort('-createdAt').select('title status aiNotes reviewNote analysis.status analysis.error durationSec checkpoints.at').lean();
-            return res.json({ videos: vs.map((v) => ({ id: v._id, title: v.title, status: v.status, aiNotes: v.aiNotes, reviewNote: v.reviewNote, analysis: v.analysis, durationSec: v.durationSec, questions: v.checkpoints.length
-             }))})};
-  
-  const vs = await Video.find({ status: 'accepted',provider: 'file' }).populate('creator', 'name').sort('-createdAt').limit(60).select('title description durationSec creator').lean();
+    const vs = await Video.find({ creator: req.user._id }).sort('-createdAt').select('title status aiNotes reviewNote analysis.status analysis.error durationSec checkpoints.at').lean();
+    return res.json({
+      videos: vs.map((v) => ({
+        id: v._id,
+        title: v.title,
+        status: v.status,
+        aiNotes: v.aiNotes,
+        reviewNote: v.reviewNote,
+        analysis: v.analysis,
+        durationSec: v.durationSec,
+        questions: v.checkpoints.length
+      }))
+    });
+  }
+
+  const vs = await Video.find({ status: 'accepted', provider: 'file' }).populate('creator', 'name').sort('-createdAt').limit(60).select('title description durationSec creator ratingAvg ratingCount +thumbPath').lean();
   const eco = await getEconomy();
-  res.json({ cost: eco.videoCost, videos: vs.map((v) => ({ id: v._id, title: v.title, description: (v.description || '').slice(0, 160), durationSec: v.durationSec, creatorName: v.creator?.name, creatorId: v.creator?._id })) });
+  // فيديوهات قديمة من غير صورة: بنولّدها في الخلفية وتظهر في المرة الجاية
+  vs.filter((v) => !v.thumbPath).slice(0, 5).forEach((v) => ensureThumbnail(v._id));
+  res.json({
+    videos: vs.map((v) => ({
+      id: v._id,
+      cost: videoCostFor(v, eco),
+      thumbUrl: v.thumbPath ? mediaUrl(v._id, 'thumb', req.user._id) : null,
+      ratingAvg:v.ratingAvg||0,ratingCount: v.ratingCount||0,
+      title: v.title,
+      description: (v.description || '').slice(0, 160),
+      durationSec: v.durationSec,
+      creatorName: v.creator?.name,
+      creatorId: v.creator?._id,
+      ratingAvg: v.ratingAvg || 0,
+      ratingCount: v.ratingCount || 0
+    }))
+  });
+}));
+// رسوم رفع الساعة الواحدة (بتظهر للمبدع في صفحة الرفع)
+router.get('/upload-fee', wrap(async (_req, res) => {
+  const eco = await getEco();
+  res.json({ perHour: uploadFeeFor(3600, eco), minSec: MIN_UPLOAD_SEC });
 }));
 router.put('/chunk', wrap(async (req, res) => {
+  if (req.user.uploadSuspended) return fail(res, 403, 'UPLOAD_SUSPENDED');
   const { uploadId, index, chunkSize, ext } = req.query;
   try {
     await chunks.writeChunk(req, { userId: String(req.user._id), uploadId, index, chunkSize, ext });
@@ -203,6 +236,7 @@ router.post('/', (req, res, next) => upload(req, res, (err) => {
   const { title, description, language, ownership, durationSec: hint, uploadId, ext, videoSize } = req.body || {};
 
   const reject = (code) => { removeFiles([sf, legacyVf]); return fail(res, 400, code); };
+  if (req.user.uploadSuspended) { removeFiles([sf, legacyVf]); return fail(res, 403, 'UPLOAD_SUSPENDED'); }
 
   if (!legacyVf && !uploadId) return reject('INVALID_FILE');
   if (!sf) return reject('SLIDES_REQUIRED');
@@ -228,10 +262,23 @@ router.post('/', (req, res, next) => upload(req, res, (err) => {
       throw e;
     }
   }
-  if (!sniffOk(vf) || vf.size > MAX_VIDEO_BYTES) { removeFiles([vf, sf]); return fail(res, 400, 'INVALID_FILE'); }
+  // المدة الحقيقية من الملف نفسه (مش من اللي المتصفح بعته)، والحد الأدنى ساعة وبدون حد أقصى
+  const probed = await probeDuration(path.join(UPLOAD_DIR, vf.filename));
+  if (probed) durationSec = probed;
+  if (!durationSec) { removeFiles([vf, sf]); return fail(res, 400, 'DURATION_UNKNOWN'); }
+  if (durationSec < MIN_UPLOAD_SEC) { removeFiles([vf, sf]); return fail(res, 400, 'DURATION_OUT_OF_RANGE'); }
 
+  // رسوم الرفع: نقطة لكل ساعة كاملة، بتتخصم من المبدع وبتروح للخزنة (وبترجع لو الفيديو اترفض قبل النشر)
+  const uploadFee = uploadFeeFor(durationSec, await getEco());
+  if (uploadFee > 0) {
+    const paid = await debit(req.user._id, uploadFee, 'upload_fee', `Upload fee: ${String(title).trim().slice(0, 100)}`);
+    if (!paid) { removeFiles([vf, sf]); return fail(res, 402, 'INSUFFICIENT_CREDITS'); }
+  }
+
+  let video;
   try {
-    const video = await Video.create({
+    video = await Video.create({
+      uploadFee,
       title: String(title).trim().slice(0, 120),
       description: String(description || '').slice(0, 1000),
       creator: req.user._id,
@@ -245,12 +292,24 @@ router.post('/', (req, res, next) => upload(req, res, (err) => {
       durationSec: durationSec || undefined,
       analysis: { status: 'queued' },
     });
-    runInBackground(video._id);
-    res.status(201).json({ id: video._id });
-  } catch (e) { removeFiles([vf, sf]); throw e; }
-}));
+  } catch (e) {
+    // الفيديو ما اتسجلش: بنرد الرسوم ونمسح الملفات
+    if (uploadFee > 0) await credit(req.user._id, uploadFee, 'upload_fee_refund', 'Upload failed').catch(() => {});
+    removeFiles([vf, sf]);
+    throw e;
+  }
 
-// إعادة التحليل (المبدع، قبل القبول)
+  if (uploadFee > 0) {
+    await Setting.updateOne({ key: 'treasury' }, { $inc: { 'value.balance': uploadFee } }, { upsert: true });
+    await Transaction.create({ user: null, type: 'treasury_in', amount: uploadFee, note: `Upload fee: ${video.title}` });
+  }
+  runInBackground(video._id);
+  ensureThumbnail(video._id);
+  // إشعار ولي الأمر برفع فيديو جديد من الابن (القاصر)
+  if (req.user.isMinor) await notifyParents(req.user, 'child_posted', { title: video.title.slice(0, 100) }).catch(() => {});
+  res.status(201).json({ id: video._id });
+ }));
+
 router.post('/:id/analyze', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   const v = await Video.findOne({ _id: req.params.id, creator: req.user._id }).select('status analysis');
@@ -265,10 +324,11 @@ router.post('/:id/checkpoints/generate', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   const v = await Video.findOne({ _id: req.params.id, creator: req.user._id }).select('status analysis');
   if (!v) return fail(res, 404, 'NOT_FOUND');
-  if (v.status === 'accepted') return fail(res, 409, 'ALREADY_DECIDED'); // بعد القبول ما نغيّرش الأسئلة
+  if (v.status === 'accepted') return fail(res, 409, 'ALREADY_DECIDED');
   if (v.analysis?.status === 'running') return fail(res, 409, 'ALREADY_RUNNING');
   res.json({ questions: (await processVideo(v._id)) ?? 0 });
 }));
+
 // ---------- أسئلة المبدع (ليها الأولوية على أسئلة الـ AI) ----------
 const ownVideo = async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) { fail(res, 404, 'NOT_FOUND'); return null; }
@@ -332,12 +392,14 @@ router.delete('/:id/questions/:qid', wrap(async (req, res) => {
   await v.save();
   res.json({ ok: true, total: v.checkpoints.length });
 }));
+
 // ---------- watching ----------
 
 const roundPoints = n => Math.round(n * 100) / 100;
 
-function getVideoCost(video) {
-  return roundPoints(video.durationSec / 3600);
+// سعر المشاهدة = عدد ساعات الفيديو (ساعة = 1 نقطة، ساعتين = 2 ...)
+async function getVideoCost(video) {
+  return videoCostFor(video, await getEconomy());
 }
 
 router.get('/:id', wrap(async (req, res) => {
@@ -354,21 +416,14 @@ router.get('/:id', wrap(async (req, res) => {
   res.json(viewOf(f.video, session, f.isOwner, req.user._id));
 }));
 
-
 // بدء جلسة المشاهدة دون خصم النقاط
 router.post('/:id/start', wrap(async (req, res) => {
-  const approved = await hasGuardianApproval(
-      req.user._id
-      );
+  const approved = await hasGuardianApproval(req.user._id);
 
-      if (!approved) {
-        return fail(
-            res,
-                403,
-                    'GUARDIAN_APPROVAL_REQUIRED'
-                      );
-                      }
-  
+  if (!approved) {
+    return fail(res, 403, 'GUARDIAN_APPROVAL_REQUIRED');
+  }
+
   const f = await loadVideo(req, res);
   if (!f) return;
 
@@ -395,7 +450,7 @@ router.post('/:id/start', wrap(async (req, res) => {
     }
   }
 
-  const cost = getVideoCost(video);
+  const cost = await getVideoCost(video);
 
   if (!isOwner && !session.charged) {
     const user = await User.findById(req.user._id);
@@ -591,13 +646,13 @@ router.post(
     }
 
     if (now >= a.expiresAt) {
-  return finishCheckpoint(
-    session,
-    a,
-    entry.at,
-    res
-  );
-}
+      return finishCheckpoint(
+        session,
+        a,
+        entry.at,
+        res
+      );
+    }
 
     await session.save();
 
@@ -676,7 +731,7 @@ router.post(
 
     a.tries += 1;
 
-    const original = (entry.perm?.length === 4 ? entry.perm : [0, 1, 2, 3])[choice];   // رجّعنا الاختيار لترتيبه الأصلي
+    const original = (entry.perm?.length === 4 ? entry.perm : [0, 1, 2, 3])[choice];
 
     if (original === cp.correctIndex) {
       a.correct = true;
@@ -803,9 +858,10 @@ router.post('/:id/complete', wrap(async (req, res) => {
     });
   }
 
-  const cost = getVideoCost(video);
-  const creatorShare = roundPoints(cost / 2);
-  const treasuryShare = roundPoints(cost - creatorShare);
+  const cost = await getVideoCost(video);
+  const split = splitCost(cost, await getEconomy());
+  const creatorShare = split.creator;
+  const treasuryShare = split.treasury;
 
   const dbSession = await mongoose.startSession();
 
@@ -833,56 +889,58 @@ router.post('/:id/complete', wrap(async (req, res) => {
       if (!claimed) {
         throw new Error('WATCH_ALREADY_SETTLED');
       }
-if (!isOwner && treasuryShare > 0) {
-  await Setting.updateOne(
-    { key: 'treasury', 'value.balance': { $exists: false } },
-    {
-      $set: {
-        'value.balance': 0,
-        'value.cap': TREASURY_MAX_POINTS
-      }
-    },
-    { session: dbSession }
-  );
 
-  await Setting.updateOne(
-    { key: 'treasury' },
-    {
-      $setOnInsert: {
-        value: {
-          balance: 0,
-          cap: TREASURY_MAX_POINTS
+      if (!isOwner && treasuryShare > 0) {
+        await Setting.updateOne(
+          { key: 'treasury', 'value.balance': { $exists: false } },
+          {
+            $set: {
+              'value.balance': 0,
+              'value.cap': TREASURY_MAX_POINTS
+            }
+          },
+          { session: dbSession }
+        );
+
+        await Setting.updateOne(
+          { key: 'treasury' },
+          {
+            $setOnInsert: {
+              value: {
+                balance: 0,
+                cap: TREASURY_MAX_POINTS
+              }
+            }
+          },
+          {
+            upsert: true,
+            session: dbSession
+          }
+        );
+
+        const treasuryUpdate = await Setting.updateOne(
+          {
+            key: 'treasury',
+            'value.balance': {
+              $lte: TREASURY_MAX_POINTS - treasuryShare
+            }
+          },
+          {
+            $inc: {
+              'value.balance': treasuryShare
+            },
+            $set: {
+              'value.cap': TREASURY_MAX_POINTS
+            }
+          },
+          { session: dbSession }
+        );
+
+        if (treasuryUpdate.modifiedCount !== 1) {
+          throw new Error('TREASURY_CAP_REACHED');
         }
       }
-    },
-    {
-      upsert: true,
-      session: dbSession
-    }
-  );
 
-  const treasuryUpdate = await Setting.updateOne(
-    {
-      key: 'treasury',
-      'value.balance': {
-        $lte: TREASURY_MAX_POINTS - treasuryShare
-      }
-    },
-    {
-      $inc: {
-        'value.balance': treasuryShare
-      },
-      $set: {
-        'value.cap': TREASURY_MAX_POINTS
-      }
-    },
-    { session: dbSession }
-  );
-
-  if (treasuryUpdate.modifiedCount !== 1) {
-    throw new Error('TREASURY_CAP_REACHED');
-  }
-}
       if (!isOwner && cost > 0) {
         const student = await User.findOneAndUpdate(
           {
@@ -937,13 +995,12 @@ if (!isOwner && treasuryShare > 0) {
     });
 
   } catch (e) {
-        if (e.message === 'INSUFFICIENT_CREDITS') {
+    if (e.message === 'INSUFFICIENT_CREDITS') {
       return fail(res, 402, 'INSUFFICIENT_CREDITS');
     }
 
     if (e.message === 'TREASURY_CAP_REACHED') {
       return fail(res, 409, 'TREASURY_CAP_REACHED');
-    
     }
 
     if (e.message === 'WATCH_ALREADY_SETTLED') {
@@ -970,6 +1027,5 @@ if (!isOwner && treasuryShare > 0) {
     treasuryShare
   });
 }));
-
 
 export default router;

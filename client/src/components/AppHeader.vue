@@ -38,7 +38,9 @@ const logout = () => {
   <RouterLink to="/app">
     {{ locale === 'ar' ? 'لوحة حسابي' : 'Dashboard' }}
   </RouterLink>
-
+ <RouterLink to="/creator-dashboard">
+    {{ locale === 'ar' ? 'لوحة المبدع' : 'Creator Dashboard' }}
+  </RouterLink>
   <RouterLink to="/wallet">
     {{ $t('wallet.nav') }}
   </RouterLink>

@@ -5,7 +5,7 @@ import { UPLOAD_DIR } from './uploads.js';
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const rand = (a, b) => a + Math.random() * (b - a);
 export const MIN_SEC = 30;
-export const MAX_SEC = 4 * 3600;
+export const MAX_SEC = Infinity; // مفيش حد أقصى لطول الفيديو
 
 export function splitTranscript(text, n) {
   const sentences = text.replace(/\s+/g, ' ').match(/[^.!?؟۔]+[.!?؟۔]?/g) || [text];
@@ -24,15 +24,20 @@ export function splitTranscript(text, n) {
 export async function buildCheckpoints(video) {
   const D = video.durationSec;
   if (!(D >= MIN_SEC)) throw new Error('Video duration is unknown');
-  const n = Math.min(12, Math.max(3, Math.round(D / 180)), Math.floor(video.transcript.length / 150));
+    // جزء لكل ~5 دقايق (ساعة = 12 جزء)، من غير حد أقصى: الفيديو الأطول بياخد أجزاء أكتر
+  const n = Math.min(Math.max(3, Math.round(D / 300)), Math.floor(video.transcript.length / 150));
   if (n < 2) throw new Error('Transcript too short for quiz generation');
   const chunks = splitTranscript(video.transcript, n).filter((c) => c.length >= 40);
   const N = chunks.length;
   if (N < 2) throw new Error('Transcript too short for quiz generation');
-  const { questions } = await aiGenerateQuiz({
-    title: video.title, language: video.language, per_chunk: 2,
-    chunks: chunks.map((text, index) => ({ index, text: text.slice(0, 6000) })),
-  });
+  // خدمة الـ AI بتقبل 12 جزء في الطلب الواحد، فبنبعت على دفعات
+  const questions = [];
+  const BATCH = 12;
+  for (let i = 0; i < N; i += BATCH) {
+    const part = chunks.slice(i, i + BATCH).map((text, k) => ({ index: i + k, text: text.slice(0, 6000) }));
+    const r = await aiGenerateQuiz({ title: video.title, language: video.language, per_chunk: 2, chunks: part });
+    questions.push(...(r.questions || []));
+  }
   const lo = Math.min(20, D * 0.4);
   const len = D / N;
   return (questions || [])

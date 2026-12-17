@@ -9,6 +9,8 @@ import ParentLink from '../models/ParentLink.js';
 import LiveSession from '../models/LiveSession.js';
 import { protect, allow } from '../middleware/auth.js';
 import { fail, wrap } from '../utils/helpers.js';
+import { debit, credit } from '../utils/ledger.js';
+import { LIVE_HOLD_POINTS, refundHold, finalizeHold } from '../utils/liveHold.js';
 import { notify } from '../utils/family.js';
 import { signMedia, verifyMedia } from '../utils/mediaToken.js';
 import * as room from '../utils/liveRoom.js';
@@ -18,10 +20,11 @@ import { sendRange, mimeOf } from '../utils/sendRange.js';
 const router = Router();
 const same = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
 const FILE_RE = /^(student|creator)-[a-f0-9]{8,32}\.(webm|mp4)$/;
-const OPEN_BEFORE_MIN = 10;      // الغرفة بتفتح قبل الميعاد بـ 10 دقايق
-const GRACE_AFTER_MIN = 15;      // وتفضل مفتوحة 15 دقيقة بعد انتهاء المدة
+const OPEN_BEFORE_MIN = 10;
+const GRACE_AFTER_MIN = 15;
+const LIVE_DURATION_MIN = 60;
 
-// ---------- ملفات التسجيل (توكن قصير العمر، من غير هيدر Authorization عشان <video>) ----------
+// ---------- ملفات التسجيل ----------
 router.get('/media/:id/:file', async (req, res) => {
   try {
     const { id, file } = req.params;
@@ -80,12 +83,17 @@ const windowOf = (s) => ({
 });
 const inWindow = (s) => { const w = windowOf(s); const n = Date.now(); return n >= w.opens && n <= w.closes; };
 
+// الجلسات القديمة (من غير peer) بتتعامل كأن الطرف التاني وافق
+const peerStatus = (s) => s.peer?.status || 'approved';
+const peerRole = (s) => (s.initiatedBy === 'student' ? 'creator' : 'student');
+
 function recompute(s) {
   if (['cancelled', 'live', 'ended'].includes(s.status)) return;
   if (s.admin.status === 'declined') { s.status = 'declined'; s.declinedBy = 'admin'; return; }
+  if (peerStatus(s) === 'declined') { s.status = 'declined'; s.declinedBy = 'participant'; return; }
   if (s.guardianApprovals.some((g) => g.status === 'declined')) { s.status = 'declined'; s.declinedBy = 'guardian'; return; }
   s.declinedBy = undefined;
-  s.status = s.admin.status === 'approved' && s.guardianApprovals.every((g) => g.status === 'approved') ? 'approved' : 'pending';
+  s.status = s.admin.status === 'approved' && peerStatus(s) === 'approved' && s.guardianApprovals.every((g) => g.status === 'approved') ? 'approved' : 'pending';
 }
 
 const POP = [['student', 'name isMinor'], ['creator', 'name isMinor']];
@@ -113,6 +121,9 @@ function view(s, viewerRole) {
     student: o.student && { id: o.student._id ?? o.student, name: o.student.name, isMinor: !!o.student.isMinor },
     creator: o.creator && { id: o.creator._id ?? o.creator, name: o.creator.name, isMinor: !!o.creator.isMinor },
     admin: { status: o.admin?.status, note: o.admin?.note },
+    peer: o.peer?.status || 'approved',
+    awaitingMe: o.status === 'pending' && (o.peer?.status === 'pending') && viewerRole === peerRole(o),
+    hold: { points: o.holdPoints || 0, status: o.holdStatus || 'none', by: o.holdBy },
     guardians: (o.guardianApprovals || []).map((g) => ({ forUser: g.forUser, status: g.status })),
     startedAt: o.startedAt,
     endedAt: o.endedAt,
@@ -158,6 +169,8 @@ router.get('/guardian', allow('parent'), wrap(async (req, res) => {
 router.get('/admin', allow('admin'), wrap(async (req, res) => {
   const st = String(req.query.status || 'pending');
   const filter = st === 'all' ? {} : { status: st };
+  // الأدمن بيشوف الطلبات الجديدة بس بعد ما الطرف التاني يوافق (الجلسات القديمة من غير peer بتظهر عادي)
+  if (st === 'pending') filter.$or = [{ peer: { $exists: false } }, { 'peer.status': 'approved' }];
   const list = await LiveSession.find(filter)
     .populate('student', 'name isMinor').populate('creator', 'name isMinor')
     .sort(st === 'ended' ? '-endedAt' : 'scheduledAt').limit(100);
@@ -181,7 +194,7 @@ router.post('/requests', allow('user'), wrap(async (req, res) => {
 
   const when = new Date(b.scheduledAt);
   if (isNaN(when) || when.getTime() < Date.now() - 5 * 60000 || when.getTime() > Date.now() + 60 * 86400000) return fail(res, 400, 'INVALID_TIME');
-  const durationMin = Math.min(120, Math.max(10, Math.round(Number(b.durationMin) || 30)));
+  const durationMin = LIVE_DURATION_MIN;
   const topic = String(b.topic || '').trim().slice(0, 200);
   if (topic.length < 3) return fail(res, 400, 'INVALID_INPUT');
 
@@ -201,10 +214,22 @@ router.post('/requests', allow('user'), wrap(async (req, res) => {
     toNotify.push({ minor: u, guardians: gs });
   }
 
-  const s = await LiveSession.create({
-    student: student._id, creator: creator._id, initiatedBy: as,
-    topic, scheduledAt: when, durationMin, guardianApprovals
-  });
+  // حجز 3 نقاط من صاحب الطلب (بتترد لو الطلب اترفض أو الجلسة ما اتعقدتش)
+  const held = await debit(req.user._id, LIVE_HOLD_POINTS, 'live_hold', `Live request hold: ${topic}`);
+  if (!held) return fail(res, 402, 'INSUFFICIENT_CREDITS');
+
+  let s;
+  try {
+    s = await LiveSession.create({
+      student: student._id, creator: creator._id, initiatedBy: as,
+      topic, scheduledAt: when, durationMin, guardianApprovals,
+      peer: { status: 'pending' },
+      holdBy: req.user._id, holdPoints: LIVE_HOLD_POINTS, holdStatus: 'held'
+    });
+  } catch (e) {
+    await credit(req.user._id, LIVE_HOLD_POINTS, 'live_refund', 'Live request failed');
+    throw e;
+  }
 
   for (const { minor, guardians } of toNotify) {
     for (const g of guardians) {
@@ -213,7 +238,7 @@ router.post('/requests', allow('user'), wrap(async (req, res) => {
       }).catch(() => {});
     }
   }
-  res.status(201).json({ id: s._id, status: s.status, needsGuardian: guardianApprovals.length > 0 });
+  res.status(201).json({ id: s._id, status: s.status, needsGuardian: guardianApprovals.length > 0, held: LIVE_HOLD_POINTS });
 }));
 
 // ---------- قرارات الأدمن وولي الأمر ----------
@@ -223,9 +248,27 @@ router.post('/:id/admin-decision', allow('admin'), wrap(async (req, res) => {
   const decision = req.body?.decision;
   if (!['approved', 'declined'].includes(decision)) return fail(res, 400, 'INVALID_INPUT');
   if (!['pending', 'approved'].includes(s.status)) return fail(res, 409, 'ALREADY_DECIDED');
+  if (peerStatus(s) !== 'approved') return fail(res, 409, 'AWAITING_PEER');
   s.admin = { status: decision, by: req.user._id, at: new Date(), note: String(req.body?.note || '').trim().slice(0, 300) };
   recompute(s);
   await s.save();
+  if (s.status === 'declined') await refundHold(s._id);
+  res.json({ ok: true, status: s.status });
+}));
+
+// قرار الطرف التاني (اللي اتطلب منه اللايف): لو وافق الطلب بيروح للأدمن
+router.post('/:id/peer-decision', allow('user'), wrap(async (req, res) => {
+  const s = await loadSession(req, res);
+  if (!s) return;
+  const decision = req.body?.decision;
+  if (!['approved', 'declined'].includes(decision)) return fail(res, 400, 'INVALID_INPUT');
+  const me = same(s.student, req.user._id) ? 'student' : same(s.creator, req.user._id) ? 'creator' : null;
+  if (!me || me !== peerRole(s)) return fail(res, 403, 'FORBIDDEN');
+  if (s.status !== 'pending' || s.peer?.status !== 'pending') return fail(res, 409, 'ALREADY_DECIDED');
+  s.peer = { status: decision, at: new Date() };
+  recompute(s);
+  await s.save();
+  if (s.status === 'declined') await refundHold(s._id);
   res.json({ ok: true, status: s.status });
 }));
 
@@ -245,6 +288,7 @@ router.post('/:id/guardian-decision', allow('parent'), wrap(async (req, res) => 
   if (!hit) return fail(res, 404, 'NOT_FOUND');
   recompute(s);
   await s.save();
+  if (s.status === 'declined') await refundHold(s._id);
   res.json({ ok: true, status: s.status });
 }));
 
@@ -255,6 +299,7 @@ router.post('/:id/cancel', allow('user'), wrap(async (req, res) => {
   if (!['pending', 'approved'].includes(s.status)) return fail(res, 409, 'ALREADY_DECIDED');
   s.status = 'cancelled';
   await s.save();
+  await refundHold(s._id);
   res.json({ ok: true });
 }));
 
@@ -382,6 +427,7 @@ export async function endSession(id, by) {
   );
   if (!s) return null;
   room.close(id);
+  await finalizeHold(s).catch((e) => console.error('live hold settle:', e.message));
   queueLiveAnalysis(id);
   setTimeout(() => room.dropRoom(id), 5 * 60_000).unref();
   return s;
@@ -434,10 +480,12 @@ export function startLiveSweeper() {
           now - (s.startedAt?.getTime() || 0) > 3 * 60000;
         if (now > deadline || idle) await endSession(s._id, 'system');
       }
-      await LiveSession.updateMany(
-        { status: { $in: ['pending', 'approved'] }, scheduledAt: { $lt: new Date(now - 3 * 3600_000) } },
-        { $set: { status: 'cancelled' } }
-      );
+      const staleFilter = { status: { $in: ['pending', 'approved'] }, scheduledAt: { $lt: new Date(now - 3 * 3600_000) } };
+      const stale = await LiveSession.find(staleFilter).select('_id');
+      if (stale.length) {
+        await LiveSession.updateMany({ ...staleFilter, _id: { $in: stale.map((x) => x._id) } }, { $set: { status: 'cancelled' } });
+        for (const x of stale) await refundHold(x._id).catch((e) => console.error('live refund:', e.message));
+      }
     } catch (e) { console.error('live sweeper:', e.message); }
   };
   setInterval(run, 60_000).unref();

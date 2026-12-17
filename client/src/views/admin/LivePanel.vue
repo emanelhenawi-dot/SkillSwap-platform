@@ -65,7 +65,7 @@ onUnmounted(() => clearInterval(timer));
           <b>{{ s.topic }}</b>
           <span v-if="s.student.isMinor || s.creator.isMinor" class="badge pending" style="margin-inline-start: 8px">{{ L('قاصر', 'Minor') }}</span><br />
           <span class="muted">{{ L('الطالب', 'Student') }}: {{ s.student.name }} · {{ L('المبدع', 'Creator') }}: {{ s.creator.name }}</span><br />
-          <span class="muted tiny">{{ when(s.scheduledAt) }} · {{ s.durationMin }} {{ L('د', 'min') }} · {{ L('ولي الأمر', 'Guardian') }}: {{ gs(s) }} · {{ L('بدأها', 'Initiated by') }}: {{ s.initiatedBy }}</span>
+          <span class="muted tiny">{{ when(s.scheduledAt) }} · {{ s.durationMin }} {{ L('د', 'min') }} · {{ L('ولي الأمر', 'Guardian') }}: {{ gs(s) }} · {{ L('بدأها', 'Initiated by') }}: {{ s.initiatedBy }} · {{ L('الطرف التاني', 'Other party') }}: {{ s.peer }} · {{ L('نقاط محجوزة', 'Held points') }}: {{ s.hold?.points || 0 }} ({{ s.hold?.status }})</span>
         </div>
         <div class="row" style="flex: 0; white-space: nowrap">
           <RouterLink v-if="s.status === 'live' || (s.status === 'approved' && s.canJoin)" :to="`/live/${s.id}`" class="btn sm">{{ L('مراقبة مباشرة', 'Watch live') }}</RouterLink>

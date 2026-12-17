@@ -3,9 +3,9 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'v
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import api, { errCode } from '../../services/api';
+import VideoRating from '../../components/VideoRating.vue';
 
-
-const { locale } = useI18n();
+const { locale, t, te } = useI18n();
 const L = (ar, en) => (locale.value === 'ar' ? ar : en);
 const id = useRoute().params.id;
 
@@ -14,73 +14,51 @@ const error = ref('');
 const starting = ref(false);
 const checkpoints = ref([]);
 const answered = ref(new Set());
-const active = ref(null);                       // السؤال الظاهر دلوقتي
+const active = ref(null);
 const aiLoading = ref(false);
+const rated = ref(false); // الطالب قيّم الفيديو؟ (شرط فتح الملخص والبطاقات)
+const aiUnlocked = computed(() => (state.completed && rated.value) || !!data.value?.isOwner);
 const aiResult = ref(null);
 
 async function generateSummary() {
-
   aiLoading.value = true;
-
   try {
-
     const { data } = await api.post('/ai/tools', {
-
       feature: 'video_summary',
-
       language: locale.value === 'ar' ? 'ar' : 'en',
-
       payload: {
         videoId: id
       }
-
     });
-
     aiResult.value = data.result;
-
-  } catch {
-
-    error.value = 'تعذر إنشاء الملخص.';
-
-  } finally {
-
+    
+       } catch (e) {
+    const c = errCode(e);
+    error.value = te('errors.' + c) ? t('errors.' + c) : L('تعذر إنشاء الملخص.', 'Could not generate the summary.');
+       }finally {
     aiLoading.value = false;
-
   }
-
 }
 
 async function generateFlashcards() {
-
   aiLoading.value = true;
-
   try {
-
     const { data } = await api.post('/ai/tools', {
-
       feature: 'flashcards',
-
       language: locale.value === 'ar' ? 'ar' : 'en',
-
       payload: {
         videoId: id
       }
-
     });
-
     aiResult.value = data.result;
-
-  } catch {
-
-    error.value = 'تعذر إنشاء البطاقات.';
-
+  } catch (e) {
+      const c = errCode(e);
+      error.value = te('errors.' + c) ? t('errors.' + c) : L('تعذر إنشاء البطاقات .', 'Could not generate the flashcards.');
   } finally {
-
     aiLoading.value = false;
-
   }
-
 }
+
 const quiz = reactive({
   choice: null,
   result: null,
@@ -103,10 +81,9 @@ const ERR = {
   NOT_FINISHED: ['لازم تكمل الفيديو وتجاوب على كل الأسئلة.', 'Finish the video and answer every question first.'],
   NOT_FOUND: ['الفيديو غير موجود.', 'Video not found.'],
 };
-const errText = (c) => (ERR[c] ? L(...ERR[c]) : L('حصلت مشكلة. حاول تاني.', 'Something went wrong. Please try again.'));
+const errText = (c) => (ERR[c] ? L(...ERR[c]) : te('errors.' + c) ? t('errors.' + c) : L('حصلت مشكلة. حاول تاني.', 'Something went wrong. Please try again.'));
 
 // ---------- player adapters (YouTube / mp4) ----------
-
 
 async function createPlayer(media, startAt) {
   if (media.provider !== 'file' || !media.url) {
@@ -152,7 +129,6 @@ async function createPlayer(media, startAt) {
     });
   });
 
-  // ممنوع الطالب يقدّم أو يرجّع الفيديو: أي تحريك مش صادر من الكود بيتلغي ويرجع لآخر نقطة سليمة.
   let lastGood = startAt;
   let programmatic = false;
   let unlockTimer = null;
@@ -184,11 +160,8 @@ async function createPlayer(media, startAt) {
   return {
     play: () => v.play(),
     pause: () => v.pause(),
-
     seek: (t) => moveTo(t),
-
     time: () => v.currentTime,
-
     destroy: () => {
       v.pause();
       v.removeAttribute('src');
@@ -213,18 +186,19 @@ async function initPlayer() {
   await nextTick();
   const gate = nextPending();
 
-const retryFrom = data.value.session?.retry?.from;
+  const retryFrom = data.value.session?.retry?.from;
 
-const resume = retryFrom !== null &&
-  retryFrom !== undefined
-    ? retryFrom
-    : Math.max(
-        0,
-        Math.min(
-          state.maxPos,
-          gate ? gate.at : state.maxPos
-        ) - 3
-      );
+  const resume = retryFrom !== null &&
+    retryFrom !== undefined
+      ? retryFrom
+      : Math.max(
+          0,
+          Math.min(
+            state.maxPos,
+            gate ? gate.at : state.maxPos
+          ) - 3
+        );
+
   player = await createPlayer(data.value.video, resume);
   state.time = resume;
   tickTimer = setInterval(onTick, 400);
@@ -234,7 +208,6 @@ const resume = retryFrom !== null &&
 async function sendBeat(pos) {
   try { await api.post(`/videos/${id}/heartbeat`, { position: pos }); } catch {}
 }
-
 
 function updateQuizTime() {
   if (!quiz.expiresAt || quiz.result) return;
@@ -251,8 +224,6 @@ function updateQuizTime() {
     submitAnswer(true);
   }
 }
-
-
 
 function stopQuizTimer() {
   clearInterval(quizTimer);
@@ -333,11 +304,10 @@ function onTick() {
   const t = player.time();
   state.time = t;
   const gate = nextPending();
-  if (gate && t >= gate.at) { openQuiz(gate); return; }   // وقّف فجأة (وكمان لو حاول يقفز)
+  if (gate && t >= gate.at) { openQuiz(gate); return; }
   if (state.playing) state.maxPos = Math.max(state.maxPos, t);
   if (!gate && !state.completed && !state.finishing && !state.finishFailed && t >= state.duration - 1.5) finish();
 }
-
 
 async function submitAnswer(timedOut = false) {
   if (quiz.busy || quiz.result || !active.value) return;
@@ -419,8 +389,6 @@ function afterQuiz() {
   player.play();
 }
 
-
-
 async function finish() {
   state.finishing = true;
   player.pause();
@@ -437,8 +405,8 @@ async function start() {
   finally { starting.value = false; }
 }
 
-const toggle = () => { if (!player || active.value) return; state.playing ? player.pause() : player.play(); 
-const onHidden = () => { if (document.hidden && state.playing) player?.pause(); };  // سابت التاب → وقّف
+const toggle = () => { if (!player || active.value) return; state.playing ? player.pause() : player.play(); };
+const onHidden = () => { if (document.hidden && state.playing) player?.pause(); };
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onHidden);
@@ -451,8 +419,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onHidden);
   clearInterval(tickTimer); clearInterval(beatTimer);
   try { player?.destroy(); } catch {}
-stopQuizTimer();
-})};
+  stopQuizTimer();
+});
 </script>
 
 <template>
@@ -476,111 +444,108 @@ stopQuizTimer();
             <div ref="mount" class="player-mount"></div>
             <div class="shield" @click="toggle"></div>
 
-            
+            <div v-if="active" class="quiz-overlay">
+              <div
+                class="quiz-card no-copy"
+                @copy.prevent
+                @cut.prevent
+                @contextmenu.prevent
+                @dragstart.prevent
+                @selectstart.prevent
+              >
+                <span class="eyebrow">
+                  {{ L('سؤال سريع', 'QUICK CHECK') }}
+                </span>
 
-          
-<div v-if="active" class="quiz-overlay">
-  <div
-    class="quiz-card no-copy"
-    @copy.prevent
-    @cut.prevent
-    @contextmenu.prevent
-    @dragstart.prevent
-    @selectstart.prevent
-  >
-    <span class="eyebrow">
-      {{ L('سؤال سريع', 'QUICK CHECK') }}
-    </span>
+                <div class="quiz-status">
+                  <span class="badge">
+                    ⏱ {{ quiz.left }}s
+                  </span>
 
-    <div class="quiz-status">
-      <span class="badge">
-        ⏱ {{ quiz.left }}s
-      </span>
+                  <span class="muted">
+                    {{ L('المحاولات', 'Attempts') }}:
+                    {{ quiz.attemptsUsed }}/2
+                  </span>
+                </div>
 
-      <span class="muted">
-        {{ L('المحاولات', 'Attempts') }}:
-        {{ quiz.attemptsUsed }}/2
-      </span>
-    </div>
+                <h3>{{ active.question }}</h3>
 
-    <h3>{{ active.question }}</h3>
+                <label
+                  v-for="(o, i) in active.options"
+                  :key="i"
+                  class="quiz-opt"
+                  :class="{ chosen: quiz.choice === i }"
+                >
+                  <input
+                    v-model="quiz.choice"
+                    type="radio"
+                    :value="i"
+                    :disabled="!!quiz.result || quiz.busy"
+                  />
+                  {{ o }}
+                </label>
 
-    <label
-      v-for="(o, i) in active.options"
-      :key="i"
-      class="quiz-opt"
-      :class="{ chosen: quiz.choice === i }"
-    >
-      <input
-        v-model="quiz.choice"
-        type="radio"
-        :value="i"
-        :disabled="!!quiz.result || quiz.busy"
-      />
-      {{ o }}
-    </label>
+                <div v-if="quiz.feedback" class="alert error">
+                  {{ quiz.feedback }}
+                </div>
 
-    <div v-if="quiz.feedback" class="alert error">
-      {{ quiz.feedback }}
-    </div>
+                <button
+                  v-if="!quiz.result"
+                  class="btn block"
+                  :disabled="quiz.choice === null || quiz.busy"
+                  @click="submitAnswer()"
+                >
+                  {{
+                    quiz.busy
+                      ? L('جارٍ التحقق...', 'Checking...')
+                      : L('تأكيد الإجابة', 'Submit answer')
+                  }}
+                </button>
 
-    <button
-      v-if="!quiz.result"
-      class="btn block"
-      :disabled="quiz.choice === null || quiz.busy"
-      @click="submitAnswer()"
-    >
-      {{
-        quiz.busy
-          ? L('جارٍ التحقق...', 'Checking...')
-          : L('تأكيد الإجابة', 'Submit answer')
-      }}
-    </button>
+                <template v-if="quiz.result">
+                  <div
+                    class="alert"
+                    :class="quiz.result.correct ? 'ok' : 'error'"
+                  >
+                    <template v-if="quiz.result.correct">
+                      ✓ {{ L('إجابة صحيحة.', 'Correct.') }}
+                      {{ quiz.result.explanation }}
+                    </template>
 
-    <template v-if="quiz.result">
-      <div
-        class="alert"
-        :class="quiz.result.correct ? 'ok' : 'error'"
-      >
-        <template v-if="quiz.result.correct">
-          ✓ {{ L('إجابة صحيحة.', 'Correct.') }}
-          {{ quiz.result.explanation }}
-        </template>
+                    <template v-else-if="quiz.result.retrySegment">
+                      {{
+                        L(
+                          'انتهت المحاولتان. أعيدي مشاهدة آخر 30 ثانية مرة واحدة.',
+                          'Attempts ended. Rewatch the previous 30 seconds once.'
+                        )
+                      }}
+                    </template>
 
-        <template v-else-if="quiz.result.retrySegment">
-          {{
-            L(
-              'انتهت المحاولتان. أعيدي مشاهدة آخر 30 ثانية مرة واحدة.',
-              'Attempts ended. Rewatch the previous 30 seconds once.'
-            )
-          }}
-        </template>
+                    <template v-else>
+                      {{
+                        L(
+                          'لم يتم اجتياز السؤال بعد إعادة المحاولة.',
+                          'The checkpoint was not passed after the retry.'
+                        )
+                      }}
+                    </template>
+                  </div>
 
-        <template v-else>
-          {{
-            L(
-              'لم يتم اجتياز السؤال بعد إعادة المحاولة.',
-              'The checkpoint was not passed after the retry.'
-            )
-          }}
-        </template>
-      </div>
-
-      <button
-        v-if="!quiz.result.permanentlyFailed"
-        class="btn block"
-        @click="afterQuiz"
-      >
-        {{
-          quiz.result.correct
-            ? L('كمّلي الفيديو', 'Continue')
-            : L('إعادة مشاهدة الجزء', 'Rewatch segment')
-        }}
-      </button>
-    </template>
-  </div>
-</div>
-</div>
+                  <button
+                    v-if="!quiz.result.permanentlyFailed"
+                    class="btn block"
+                    @click="afterQuiz"
+                  >
+                    {{
+                      quiz.result.correct
+                        ? L('كمّلي الفيديو', 'Continue')
+                        : L('إعادة مشاهدة الجزء', 'Rewatch segment')
+                    }}
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
 
           <div class="controls">
             <button class="btn ghost sm" @click="toggle">{{ state.playing ? '⏸' : '▶' }}</button>
@@ -597,53 +562,52 @@ stopQuizTimer();
         <h2>{{ L('تقدّمك', 'Your progress') }}</h2>
         <p v-if="unlocked">{{ L('أسئلة اتجاوبت', 'Questions answered') }}: <b>{{ answered.size }} / {{ checkpoints.length }}</b></p>
         <p class="muted">{{ data.video.description }}</p>
+        <VideoRating :key="String(state.completed)" :video-id="String(id)" @status="rated = $event"/>
         <RouterLink to="/videos" class="btn ghost block">{{ L('كل الفيديوهات', 'All videos') }}</RouterLink>
       </aside>
     </div>
-    
   </section>
+
   <section class="card-panel ai-lesson-panel">
+    <span class="eyebrow">
+      SKILLSWAP AI INTELLIGENCE
+    </span>
 
-  <span class="eyebrow">
-    SKILLSWAP AI INTELLIGENCE
-  </span>
-
-  <h2>
-    AI Learning Companion
+      <h2>
+    {{ L('رفيق التعلّم بالذكاء الاصطناعي', 'AI Learning Companion') }}
   </h2>
 
-  <button
-    class="btn"
-    @click="generateSummary"
-    :disabled="aiLoading"
-  >
-    إنشاء ملخص الدرس
-  </button>
+  <p v-if="!aiUnlocked" class="muted tiny">
+    {{ L('ملخص الدرس وبطاقات المذاكرة بتتفتح بعد ما تخلّص مشاهدة الفيديو كاملة وتقيّمه (تقييم المبدع).', 'The lesson summary and flashcards unlock after you finish watching the whole video and rate it (rate the creator).') }}
+  </p>
 
-  <button
-    class="btn ghost"
-    @click="generateFlashcards"
-    :disabled="aiLoading"
-  >
-    إنشاء بطاقات المذاكرة
-  </button>
-
-  <div v-if="aiResult" class="soft-note">
-
-    <h3>{{ aiResult.title || 'AI Learning Result' }}</h3>
-
-    <p>{{ aiResult.overview }}</p>
-
-    <div
-      v-for="(point, i) in aiResult.key_points || []"
-      :key="i"
+    <button
+      class="btn"
+      @click="generateSummary"
+      :disabled="aiLoading || !aiUnlocked"
     >
-      {{ point }}
+      {{ L('إنشاء ملخص الدرس', 'Generate lesson summary') }}
+    </button>
+
+    <button
+      class="btn ghost"
+      @click="generateFlashcards"
+      :disabled="aiLoading || !aiUnlocked"
+    >
+      {{ L('إنشاء بطاقات المذاكرة', 'Generate flashcards') }}
+    </button>
+
+    <div v-if="aiResult" class="soft-note">
+      <h3>{{ aiResult.title || 'AI Learning Result' }}</h3>
+      <p>{{ aiResult.overview }}</p>
+      <div
+        v-for="(point, i) in aiResult.key_points || []"
+        :key="i"
+      >
+        {{ point }}
+      </div>
     </div>
-
-  </div>
-
-</section>
+  </section>
 </template>
 
 <style scoped>
@@ -671,11 +635,11 @@ stopQuizTimer();
   overflow-y: auto;
 }
 
-                    .quiz-opt {
-                      user-select: none;
-                        -webkit-user-select: none;
-                        }
-                        
+.quiz-opt {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .quiz-overlay { position: absolute; inset: 0; z-index: 3; background: rgba(15, 19, 48, .88); display: grid; place-items: center; padding: 14px; overflow: auto; }
 .quiz-card { background: #fff; border-radius: 14px; padding: 18px; width: min(560px, 100%); }
 .quiz-opt { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; cursor: pointer; font-weight: 500; }

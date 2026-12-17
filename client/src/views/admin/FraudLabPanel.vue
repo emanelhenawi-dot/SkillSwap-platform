@@ -49,11 +49,11 @@ onMounted(load);
     <template v-if="metrics">
       <h3 style="margin-top: 20px">{{ L('مقاييس الموديل', 'Model metrics') }}</h3>
       <div class="stats">
-        <div class="stat"><b>{{ pct(metrics.precision) }}</b>Precision</div>
-        <div class="stat"><b>{{ pct(metrics.recall) }}</b>Recall</div>
-        <div class="stat"><b>{{ pct(metrics.f1) }}</b>F1-score</div>
-        <div class="stat"><b>{{ pct(metrics.roc_auc) }}</b>ROC-AUC</div>
-        <div class="stat"><b>{{ pct(metrics.accuracy) }}</b>Accuracy</div>
+        <div class="stat"><b>{{ pct(metrics.precision) }}</b>{{ L('الدقة (Precision)', 'Precision') }}</div>
+        <div class="stat"><b>{{ pct(metrics.recall) }}</b>{{ L('الاستدعاء (Recall)', 'Recall') }}</div>
+        <div class="stat"><b>{{ pct(metrics.f1) }}</b>{{ L('مقياس F1', 'F1-score') }}</div>
+        <div class="stat"><b>{{ pct(metrics.roc_auc) }}</b>{{ L('منحنى ROC-AUC', 'ROC-AUC') }}</div>
+        <div class="stat"><b>{{ pct(metrics.accuracy) }}</b>{{ L('الصحة الكلية (Accuracy)', 'Accuracy') }}</div>
       </div>
       <table class="table" style="margin-top: 14px">
         <tr><th></th><th>{{ L('توقع: سليم', 'Predicted legit') }}</th><th>{{ L('توقع: احتيال', 'Predicted fraud') }}</th></tr>
@@ -61,7 +61,7 @@ onMounted(load);
         <tr><th>{{ L('فعلياً احتيال', 'Actually fraud') }}</th><td>{{ metrics.confusion_matrix.fn }}</td><td>{{ metrics.confusion_matrix.tp }}</td></tr>
       </table>
       <p class="muted tiny">
-        KNN (k={{ metrics.n_neighbors }}, {{ metrics.weights }}) ·
+        {{ L('نموذج KNN', 'KNN model') }} (k={{ metrics.n_neighbors }}, {{ metrics.weights }}) ·
         {{ L('تدريب', 'train') }} {{ metrics.train_rows }} · {{ L('اختبار', 'test') }} {{ metrics.test_rows }}
       </p>
     </template>
@@ -70,7 +70,7 @@ onMounted(load);
       <h3 style="margin-top: 20px">{{ L('جرّبي معاملات حقيقية من بيانات الاختبار', 'Try real transactions from the test set') }}</h3>
       <div v-for="s in samples" :key="s.id" class="list-item">
         <div>
-          <b>{{ s.id }}</b> · Amount {{ s.features.Amount.toFixed(2) }}<br />
+          <b>{{ s.id }}</b> · {{ L('المبلغ', 'Amount') }} {{ s.features.Amount.toFixed(2) }}<br />
           <span class="muted">{{ L('التصنيف الحقيقي:', 'Actual label:') }} {{ s.actual_class === 1 ? 'fraud' : 'legitimate' }}</span>
           <template v-if="results[s.id]">
             <br />

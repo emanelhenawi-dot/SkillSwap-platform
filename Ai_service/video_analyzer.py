@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
 MIN_DURATION = 30
-MAX_DURATION = 4 * 3600
+# 0 = بدون حد أقصى لطول الفيديو (الحد الأدنى بيتحكم فيه Node). ممكن تحط MAX_VIDEO_SEC لو عايزة سقف
+MAX_DURATION = int(os.getenv("MAX_VIDEO_SEC", "0"))
 SEGMENT_SEC = 600
 STT_MODEL = os.getenv("STT_MODEL", "whisper-large-v3-turbo")
 STT_PARALLEL = int(os.getenv("STT_PARALLEL", "3"))
@@ -70,15 +71,21 @@ def probe_duration(src: str) -> float:
         return float((r.stdout or "").strip())
     except ValueError:
         raise AnalysisError("PROBE_FAILED", _tail(r.stderr) or "ffprobe could not read the file")
-
+def _probe_safe(src: str):
+    try:
+        return probe_duration(src)
+    except Exception:
+        return None
 
 def extract_audio(src: str, workdir: str) -> list:
     _need("ffmpeg")
     pattern = os.path.join(workdir, "seg_%03d.mp3")
-    cmd = ["ffmpeg", "-nostdin", "-y", "-threads", "2", "-i", src, "-t", str(MAX_DURATION),
+    limit = ["-t", str(MAX_DURATION)] if MAX_DURATION else []
+    cmd = ["ffmpeg", "-nostdin", "-y", "-threads", "2", "-i", src, *limit,
            "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k",
            "-f", "segment", "-segment_time", str(SEGMENT_SEC), "-reset_timestamps", "1", pattern]
-    r = _run(cmd, 1800)
+    # المهلة بتكبر مع طول الفيديو (على الأقل 30 دقيقة)
+    r = _run(cmd, max(1800, int((_probe_safe(src) or 0) / 4)))
     segs = sorted(glob.glob(os.path.join(workdir, "seg_*.mp3")))
     if r.returncode != 0 or not segs:
         raise AnalysisError("NO_AUDIO", _tail(r.stderr) or "The video has no readable audio track")
@@ -247,8 +254,8 @@ def analyze(*, title: str, language: str, file_path: str, transcript: Optional[s
             result["warnings"].append(f"duration taken from the browser ({e.message})")
 
     d = result["duration_sec"]
-    if d is not None and not (MIN_DURATION <= d <= MAX_DURATION):
-        raise AnalysisError("DURATION_OUT_OF_RANGE", f"Video length {d}s is outside the allowed 30s - 4h range")
+    if d is not None and (d < MIN_DURATION or (MAX_DURATION and d > MAX_DURATION)):
+        raise AnalysisError("DURATION_OUT_OF_RANGE", f"Video length {d}s is outside the allowed range")
 
     audio = {"audio_ok": None, "audio_score": None, "audio_issues": [], "detected_language": None}
     if not transcript:

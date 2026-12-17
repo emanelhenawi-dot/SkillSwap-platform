@@ -29,7 +29,7 @@ def generate_feature(
     if not isinstance(payload, dict):
         raise ValueError("INVALID_PAYLOAD")
 
-    if len(json.dumps(payload, ensure_ascii=False)) > 12000:
+    if len(json.dumps(payload, ensure_ascii=False)) > 60000:
         raise ValueError("PAYLOAD_TOO_LARGE")
 
     lang = "Arabic" if language == "ar" else "English"

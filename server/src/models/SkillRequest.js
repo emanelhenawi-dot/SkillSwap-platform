@@ -62,6 +62,13 @@ const skillRequestSchema = new Schema({
     required: true
   },
 
+  // مكافأة إضافية زادها الطالب لجذب المبدعين (كلها للمبدع)
+  bonus: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+
   responseText: {
     type: String,
     default: ''
@@ -78,7 +85,9 @@ const skillRequestSchema = new Schema({
       'open',
       'claimed',
       'submitted',
-      'accepted'
+      'accepted',
+      'cancelled'
+      
     ],
     default: 'open'
   }

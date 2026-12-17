@@ -1,7 +1,10 @@
-
 <script setup>
 import { ref, onMounted } from 'vue';
+import { useI18n } from 'vue-i18n';
 import api from '../../services/api';
+
+const { locale } = useI18n();
+const L = (ar, en) => (locale.value === 'ar' ? ar : en);
 
 const students = ref([]);
 const requests = ref([]);
@@ -22,7 +25,7 @@ async function loadData() {
     students.value = studentsResponse.data.students;
     requests.value = requestsResponse.data.requests;
   } catch {
-    message.value = 'تعذر تحميل بيانات الأبناء.';
+    message.value = L('تعذر تحميل بيانات الأبناء.', 'Could not load your children data.');
   } finally {
     loading.value = false;
   }
@@ -37,7 +40,7 @@ async function inviteStudent() {
     });
 
     email.value = '';
-    message.value = 'تم إرسال طلب الربط للطالب.';
+    message.value = L('تم إرسال طلب الربط للطالب.', 'Link request sent to the student.');
     await loadData();
   } catch (error) {
     message.value =
@@ -54,7 +57,7 @@ async function approveRequest(id) {
 
     await loadData();
   } catch {
-    message.value = 'تعذر تأكيد الربط.';
+    message.value = L('تعذر تأكيد الربط.', 'Could not confirm the link.');
   }
 }
 
@@ -66,7 +69,7 @@ async function rejectRequest(id) {
 
     await loadData();
   } catch {
-    message.value = 'تعذر رفض الطلب.';
+    message.value = L('تعذر رفض الطلب.', 'Could not decline the request.');
   }
 }
 
@@ -78,27 +81,26 @@ onMounted(loadData);
     <header class="page-heading">
       <span class="eyebrow">FAMILY & SAFEGUARDING</span>
 
-      <h1>حسابات الأبناء</h1>
+      <h1>{{ L('حسابات الأبناء', 'My Children') }}</h1>
 
       <p>
-        تابعي حالة ارتباط حسابات أبنائك وموافقات
-        جلسات التعلم الخاصة بهم.
+        {{ L('تابع حالة ارتباط حسابات أبنائك وموافقات جلسات التعلم الخاصة بهم.', 'Follow the link status of your children\'s accounts and approve their learning sessions.') }}
       </p>
     </header>
 
     <section class="panel">
-      <h2>إضافة حساب ابن</h2>
+      <h2>{{ L('إضافة حساب ابن', 'Add a child account') }}</h2>
 
       <form @submit.prevent="inviteStudent">
         <input
           v-model="email"
           type="email"
-          placeholder="البريد الإلكتروني للطالب"
+          :placeholder="L('البريد الإلكتروني للطالب', 'Student email')"
           required
         />
 
         <button class="primary-btn">
-          إرسال طلب الربط
+          {{ L('إرسال طلب الربط', 'Send link request') }}
         </button>
       </form>
 
@@ -106,7 +108,7 @@ onMounted(loadData);
     </section>
 
     <section class="panel">
-      <h2>طلبات الربط الواردة</h2>
+      <h2>{{ L('طلبات الربط الواردة', 'Incoming link requests') }}</h2>
 
       <div
         v-for="request in requests"
@@ -119,21 +121,21 @@ onMounted(loadData);
         </div>
 
         <button @click="approveRequest(request._id)">
-          موافقة
+          {{ L('موافقة', 'Approve') }}
         </button>
 
         <button @click="rejectRequest(request._id)">
-          رفض
+          {{ L('رفض', 'Decline') }}
         </button>
       </div>
 
       <p v-if="!requests.length">
-        لا توجد طلبات جديدة.
+        {{ L('لا توجد طلبات جديدة.', 'No new requests.') }}
       </p>
     </section>
 
     <section class="panel">
-      <h2>الأبناء المرتبطون بحسابك</h2>
+      <h2>{{ L('الأبناء المرتبطون بحسابك', 'Children linked to your account') }}</h2>
 
       <div
         v-for="student in students"
@@ -147,12 +149,12 @@ onMounted(loadData);
         <div class="student-info">
           <strong>{{ student.name }}</strong>
           <p>{{ student.email }}</p>
-          <span class="status">حساب مرتبط ✓</span>
+          <span class="status">{{ L('حساب مرتبط', 'Linked account') }} ✓</span>
         </div>
       </div>
 
       <p v-if="!students.length && !loading">
-        لم يتم ربط أي حساب حتى الآن.
+        {{ L('لم يتم ربط أي حساب حتى الآن.', 'No account is linked yet.') }}
       </p>
     </section>
   </main>

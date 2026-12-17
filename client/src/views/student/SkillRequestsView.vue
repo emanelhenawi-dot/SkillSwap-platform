@@ -1,6 +1,6 @@
 <script setup>
 
-import { ref, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted, computed } from 'vue';
 
 import { useI18n } from 'vue-i18n';
 
@@ -8,7 +8,7 @@ import api, { errCode } from '../../services/api';
 
 import { useAuthStore } from '../../stores/auth';
 
-const { locale } = useI18n();
+const { locale, t, te } = useI18n();
 
 const auth = useAuthStore();
 
@@ -146,6 +146,29 @@ async function createRequest() {
 
 }
 
+const bonusInput = reactive({});
+
+async function runAction(fn) {
+  busy.value = true;
+  error.value = '';
+  try { await fn(); await load(); }
+  catch (e) { error.value = errCode(e); }
+  finally { busy.value = false; }
+}
+const increaseBounty = (id) => runAction(async () => {
+  await api.post(`/skill-requests/${id}/increase`, { amount: bonusInput[id] });
+  bonusInput[id] = null;
+  success.value = L('تمت زيادة المكافأة.', 'Bounty increased.');
+});
+const cancelRequest = (id) => runAction(async () => {
+  await api.post(`/skill-requests/${id}/cancel`);
+  success.value = L('تم إلغاء الطلب واسترداد النقاط.', 'Request cancelled and points refunded.');
+});
+const releaseRequest = (id) => runAction(async () => {
+  await api.post(`/skill-requests/${id}/release`);
+  success.value = L('تم التنازل عن الطلب.', 'Request released.');
+});
+
 async function claimRequest(id) {
 
   busy.value = true;
@@ -155,7 +178,7 @@ async function claimRequest(id) {
   try {
 
     await api.post(`/skill-requests/${id}/claim`);
-selected.value = id;
+    selected.value = id;
     success.value = L(
       'تم حجز الطلب لك.',
       'Request successfully claimed.'
@@ -250,7 +273,8 @@ const statusText = status => {
 
     submitted: L('بانتظار القبول', 'Awaiting acceptance'),
 
-    accepted: L('مكتمل', 'Completed')
+    accepted: L('مكتمل', 'Completed'),
+    cancelled: L('ملغي', 'Cancelled')
 
   };
 
@@ -347,7 +371,7 @@ onMounted(load);
     </div>
 
     <div v-if="error" class="alert error">
-      {{ error }}
+      {{ te('errors.' + error) ? t('errors.' + error) : error }}
     </div>
 
     <div v-if="success" class="alert ok">
@@ -512,6 +536,9 @@ onMounted(load);
 
             </span>
 
+            <span v-if="r.matchScore" class="badge">{{ L('مناسب لمهاراتك', 'Matches your skills') }}</span>
+            <span v-if="r.bonus" class="badge urgent">+{{ r.bonus }} {{ L('مكافأة إضافية', 'bonus') }}</span>
+
             <h2>{{ r.title }}</h2>
 
             <p class="muted">
@@ -521,7 +548,7 @@ onMounted(load);
           </div>
 
           <strong class="request-points">
-            {{ r.bounty }} ✦
+            {{ r.bounty + (r.bonus || 0) }} ✦
           </strong>
 
         </div>
@@ -537,6 +564,15 @@ onMounted(load);
           <span>{{ statusText(r.status) }}</span>
 
         </div>
+
+        <button
+          v-if="r.status === 'claimed' && r.creator?._id === auth.user?.id"
+          class="btn ghost block"
+          :disabled="busy"
+          @click="releaseRequest(r._id)"
+        >
+          {{ L('التنازل عن الطلب', 'Release request') }}
+        </button>
 
         <button
           v-if="r.status === 'open' && r.student?._id !== auth.user?.id"
@@ -604,8 +640,17 @@ onMounted(load);
         </span>
 
         <p class="muted">
-          {{ r.bounty }} {{ L('نقطة', 'points') }}
+          {{ r.bounty + (r.bonus || 0) }} {{ L('نقطة', 'points') }}
+          <template v-if="r.bonus"> ({{ L('منها مكافأة إضافية', 'incl. bonus') }} {{ r.bonus }})</template>
         </p>
+
+        <div v-if="r.status === 'open'" class="row" style="gap: 8px; margin-bottom: 8px">
+          <input v-model.number="bonusInput[r._id]" type="number" min="1" max="10" step="1" :placeholder="L('زوّد المكافأة (1–10)', 'Increase bounty (1–10)')" style="max-width: 200px" />
+          <button class="btn ghost sm" :disabled="busy" @click="increaseBounty(r._id)">{{ L('زيادة المكافأة', 'Increase bounty') }}</button>
+        </div>
+        <button v-if="['open', 'claimed'].includes(r.status)" class="btn danger sm" :disabled="busy" @click="cancelRequest(r._id)">
+          {{ L('إلغاء الطلب واسترداد النقاط', 'Cancel & refund points') }}
+        </button>
 
         <div v-if="r.status === 'submitted'">
 
@@ -636,7 +681,7 @@ onMounted(load);
         v-if="!myRequests.length"
         class="muted"
       >
-        {{ L('لم تنشئي طلبات بعد.', 'You have no requests yet.') }}
+        {{ L('لم تنشئ طلبات بعد.', 'You have no requests yet.') }}
       </p>
 
     </div>

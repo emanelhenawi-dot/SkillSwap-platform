@@ -1,4 +1,3 @@
-
 import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
@@ -19,7 +18,7 @@ const analysisSchema = new Schema({
   detectedLanguage: String,
   subject: String,
   level: String,
-    summary: String,
+  summary: String,
   keyTopics: [String],
 
   // جودة الصوت/الصورة المقاسة بـ ffmpeg
@@ -108,6 +107,21 @@ const videoSchema = new Schema({
   },
 
   slidesName: String,
+  // رسوم الرفع (نقطة لكل ساعة) وهل اتردت
+  uploadFee: { type: Number, default: 0 },
+  uploadFeeRefunded: { type: Boolean, default: false },
+  // التقييمات والمراجعة (FR13/14)
+  ratingAvg: { type: Number, default: 0 },
+  ratingCount: { type: Number, default: 0 },
+  frozenPoints: { type: Number, default: 0 },
+  underReviewAt: Date,
+  underReviewReason: String,
+
+  // أول إطار من الفيديو (اسم ملف داخل مجلد الرفع)
+  thumbPath: {
+    type: String,
+    select: false
+  },
 
   fileSize: Number,
 
@@ -135,7 +149,7 @@ const videoSchema = new Schema({
   durationSec: {
     type: Number,
     min: 30,
-    max: 14400
+    
   },
 
   language: {

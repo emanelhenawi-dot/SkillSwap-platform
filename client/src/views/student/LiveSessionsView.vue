@@ -16,7 +16,7 @@ const error = ref('');
 const ok = ref('');
 const open = ref(null);
 const busy = ref(false);
-const invite = reactive({ withEmail: '', topic: '', scheduledAt: '', durationMin: 30 });
+const invite = reactive({ withEmail: '', topic: '', scheduledAt: '', durationMin: 60 });
 let timer;
 
 const when = (d) => new Date(d).toLocaleString(locale.value === 'ar' ? 'ar-EG' : 'en-GB');
@@ -39,7 +39,9 @@ const ERR = {
   NO_LINKED_PARENT: ['حسابك قاصر ولازم يكون مربوط بولي أمر.', 'Your account is a minor account and needs a linked guardian.'],
   OTHER_PARTY_NO_GUARDIAN: ['الطالب قاصر وغير مربوط بولي أمر.', 'The student is a minor without a linked guardian.'],
   INVALID_TIME: ['اختار موعد صحيح في المستقبل.', 'Pick a valid future time.'],
-  INVALID_INPUT: ['اكتب موضوع الجلسة.', 'Write the session topic.']
+  INVALID_INPUT: ['اكتب موضوع الجلسة.', 'Write the session topic.'],
+  INSUFFICIENT_CREDITS: ['رصيدك مش كفاية: اللايف بيحجز 3 نقاط.', 'Not enough points: a live request holds 3 points.'],
+  AWAITING_PEER: ['بانتظار موافقة الطرف التاني.', 'Waiting for the other party to accept.']
 };
 
 async function load() {
@@ -52,6 +54,11 @@ async function cancel(s) {
   try { await api.post(`/live/${s.id}/cancel`); await load(); }
   catch (e) { error.value = errCode(e); }
 }
+async function peerDecide(s, decision) {
+  error.value = '';
+  try { await api.post(`/live/${s.id}/peer-decision`, { decision }); await load(); }
+  catch (e) { error.value = errCode(e); }
+}
 async function sendInvite() {
   error.value = ok.value = '';
   busy.value = true;
@@ -60,7 +67,7 @@ async function sendInvite() {
       as: 'creator', withEmail: invite.withEmail, topic: invite.topic,
       scheduledAt: new Date(invite.scheduledAt).toISOString(), durationMin: invite.durationMin
     });
-    ok.value = L('اتبعت الطلب. بانتظار موافقة الأدمن (وولي الأمر للقاصر).', 'Request sent. Waiting for admin (and guardian for minors) approval.');
+    ok.value = L('اتبعت الطلب وتم حجز 3 نقاط. بانتظار موافقة الطالب ثم الأدمن (وولي الأمر للقاصر).', 'Request sent and 3 points held. Waiting for the student, then admin (and guardian for minors) approval.');
     invite.withEmail = invite.topic = '';
     await load();
   } catch (e) {
@@ -95,10 +102,13 @@ onUnmounted(() => clearInterval(timer));
             <b>{{ s.topic }}</b>
             <span class="badge" :class="st(s)[2]" style="margin-inline-start: 8px">{{ L(st(s)[0], st(s)[1]) }}</span><br />
             <span class="muted">{{ iAm(s) === 'student' ? L('مع المبدع', 'with creator') : L('مع الطالب', 'with student') }} {{ other(s).name }} · {{ when(s.scheduledAt) }} · {{ s.durationMin }} {{ L('د', 'min') }}</span><br />
-            <span class="muted tiny">{{ L('الأدمن', 'Admin') }}: {{ s.admin.status }} · {{ L('ولي الأمر', 'Guardian') }}: {{ gStatus(s) }}</span>
+            <span class="muted tiny">{{ L('الطرف التاني', 'Other party') }}: {{ s.peer }} · {{ L('الأدمن', 'Admin') }}: {{ s.admin.status }} · {{ L('ولي الأمر', 'Guardian') }}: {{ gStatus(s) }}</span>
+            <div v-if="s.hold && s.hold.status !== 'none'" class="muted tiny">{{ L(`نقاط محجوزة: ${s.hold.points} (${s.hold.status})`, `Held points: ${s.hold.points} (${s.hold.status})`) }}</div>
             <div v-if="s.admin.note" class="muted tiny">{{ s.admin.note }}</div>
           </div>
           <div class="row" style="flex: 0; white-space: nowrap">
+            <button v-if="s.awaitingMe" class="btn ok sm" @click="peerDecide(s, 'approved')">{{ L('قبول', 'Accept') }}</button>
+            <button v-if="s.awaitingMe" class="btn danger sm" @click="peerDecide(s, 'declined')">{{ L('رفض', 'Decline') }}</button>
             <RouterLink v-if="s.canJoin" :to="`/live/${s.id}`" class="btn ok sm">{{ L('دخول الجلسة', 'Join') }}</RouterLink>
             <button v-if="['pending', 'approved'].includes(s.status)" class="btn danger sm" @click="cancel(s)">{{ L('إلغاء', 'Cancel') }}</button>
             <button v-if="hasAnalysis(s)" class="btn ghost sm" @click="open = open === s.id ? null : s.id">{{ L('التحليل', 'Analysis') }}</button>
@@ -121,7 +131,7 @@ onUnmounted(() => clearInterval(timer));
 
     <div v-if="tab === 'invite'" class="card-panel">
       <div class="alert info" style="margin-top: 0">
-        {{ L('كمبدع تقدر تدعو طالب للايف بالإيميل. الجلسة محتاجة موافقة الأدمن (وولي الأمر لو أحد الطرفين قاصر).', 'As a creator you can invite a student by email. The session needs admin approval (and a guardian if either side is a minor).') }}
+        {{ L('كمبدع تقدر تدعو طالب للايف بالإيميل. هيتحجز منك 3 نقاط، والجلسة محتاجة موافقة الطالب ثم الأدمن (وولي الأمر لو أحد الطرفين قاصر).', 'As a creator you can invite a student by email. 3 points are held from you, and the session needs the student, then admin approval (and a guardian if either side is a minor).') }}
       </div>
       <form @submit.prevent="sendInvite">
         <label>{{ L('إيميل الطالب', 'Student email') }}</label>
@@ -132,7 +142,7 @@ onUnmounted(() => clearInterval(timer));
         <input v-model="invite.scheduledAt" type="datetime-local" required />
         <label>{{ L('المدة', 'Duration') }}</label>
         <select v-model.number="invite.durationMin">
-          <option v-for="m in [15, 30, 45, 60, 90]" :key="m" :value="m">{{ m }} {{ L('دقيقة', 'min') }}</option>
+          <option v-for="m in [60]" :key="m" :value="m">{{ m }} {{ L('دقيقة', 'min') }}</option>
         </select>
         <div v-if="ok" class="alert ok">{{ ok }}</div>
         <button class="btn block" :disabled="busy">{{ L('إرسال الدعوة', 'Send invitation') }}</button>

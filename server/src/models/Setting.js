@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
-export const DEFAULT_ECONOMY = { videoCost: 1, creatorShare: 0.5, treasuryShare: 0.5 };
+// videoCost = سعر مشاهدة الساعة الواحدة (والباقي بيتقسم بين المبدع والخزينة)، uploadFee = رسوم رفع الساعة الواحدة
+export const DEFAULT_ECONOMY = { videoCost: 1, creatorShare: 0.5, treasuryShare: 0.5, uploadFee: 1 };
 
 export default mongoose.model(
   'Setting',

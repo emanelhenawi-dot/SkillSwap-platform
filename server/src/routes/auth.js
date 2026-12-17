@@ -1,5 +1,5 @@
 import { Router } from 'express';
-
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
 import User from '../models/User.js';
@@ -9,9 +9,10 @@ import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
 import {
   fail,
-  wrap,
-  signToken
-} from '../utils/helpers.js';
+    wrap,
+      signToken,
+        hashToken
+        } from '../utils/helpers.js';
 
 import { verifyGoogle } from '../utils/google.js';
 
@@ -19,7 +20,8 @@ import { linkParentChild } from '../utils/family.js';
 
 import {
   sendMail,
-  guardianEmail
+  guardianEmail,
+  resetPasswordEmail
 } from '../utils/mailer.js';
 
 import {
@@ -635,7 +637,98 @@ router.post('/google', wrap(async (req, res) => {
 
 }));
 
+// ==========================================
+// FORGOT / RESET PASSWORD
+// ==========================================
 
+const RESET_TTL_MS = 30 * 60 * 1000;
+const RESET_RESEND_MS = 60 * 1000;
+
+// نفس الرد دايمًا (من غير ما نكشف إذا كان الإيميل مسجّل ولا لأ)
+router.post('/forgot-password', wrap(async (req, res) => {
+
+  const email = String(req.body?.email || '').trim().toLowerCase();
+
+  if (!email || email.length > 200 || !email.includes('@')) {
+    return fail(res, 400, 'INVALID_INPUT');
+  }
+
+  const user = await User.findOne({ email });
+
+  // حسابات جوجل (من غير كلمة مرور) والحسابات المجمّدة ما بتاخدش رابط
+  if (user && user.passwordHash && !user.frozen) {
+
+    const last = user.passwordReset?.sentAt?.getTime() || 0;
+
+    if (Date.now() - last >= RESET_RESEND_MS) {
+
+      const token = crypto.randomBytes(32).toString('hex');
+
+      user.passwordReset = {
+        hash: hashToken(token),
+        expiresAt: new Date(Date.now() + RESET_TTL_MS),
+        sentAt: new Date()
+      };
+
+      await user.save();
+
+      const base = String(process.env.CLIENT_URL || '').replace(/\/+$/, '');
+      const link = `${base}/reset-password?token=${token}&email=${encodeURIComponent(email)}`;
+
+      try {
+        await sendMail(resetPasswordEmail({ to: email, link }));
+      } catch (error) {
+        console.error('Reset email failed:', error.message);
+        user.passwordReset = undefined;
+        await user.save();
+      }
+    }
+  }
+
+  res.json({ ok: true });
+
+}));
+
+
+router.post('/reset-password', wrap(async (req, res) => {
+
+  const token = String(req.body?.token || '');
+  const password = req.body?.password;
+
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    return fail(res, 400, 'INVALID_RESET_TOKEN');
+  }
+
+  const strong =
+    typeof password === 'string' &&
+    password.length >= 8 &&
+    password.length <= 100 &&
+    /[a-z]/.test(password) &&
+    /[A-Z]/.test(password) &&
+    /\d/.test(password) &&
+    /[^A-Za-z0-9]/.test(password);
+
+  if (!strong) {
+    return fail(res, 400, 'PASSWORD_RULES');
+  }
+
+  const user = await User.findOne({
+    'passwordReset.hash': hashToken(token),
+    'passwordReset.expiresAt': { $gt: new Date() }
+  });
+
+  if (!user) {
+    return fail(res, 400, 'INVALID_RESET_TOKEN');
+  }
+
+  user.passwordHash = await bcrypt.hash(password, 12);
+  user.passwordReset = undefined;
+
+  await user.save();
+
+  res.json({ ok: true });
+
+}));
 // ==========================================
 // CURRENT USER
 // ==========================================

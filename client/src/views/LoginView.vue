@@ -238,7 +238,7 @@ async function google(credential) {
           style="flex:0"
           @click="showPass = !showPass"
         >
-          {{ showPass ? 'Hide' : 'Show' }}
+         {{ showPass ? t('login.hide') : t('login.show') }}
         </button>
 
       </div>
@@ -250,7 +250,9 @@ async function google(credential) {
       >
         {{ error }}
       </div>
-
+      <p style="margin: 8px 0 0; text-align: end">
+        <RouterLink to="/forgot-password">{{ t('login.forgot') }}</RouterLink>
+      </p>
 
       <button
         class="btn block"

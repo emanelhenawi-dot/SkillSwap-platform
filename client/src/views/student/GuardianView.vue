@@ -2,7 +2,10 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import api from '../../services/api';
+import { useI18n } from 'vue-i18n';
 
+const { locale } = useI18n();
+const L = (ar, en) => (locale.value === 'ar' ? ar : en);
 const guardians = ref([]);
 const requests = ref([]);
 const email = ref('');
@@ -18,7 +21,7 @@ async function loadData() {
     guardians.value = linked.data.guardians;
     requests.value = incoming.data.requests;
   } catch {
-    message.value = 'تعذر تحميل بيانات ولي الأمر.';
+    message.value =L('تعذر تحميل بيانات ولي الأمر.', 'Could not load guardian data.');
   }
 }
 
@@ -29,12 +32,12 @@ async function requestGuardian() {
     });
 
     email.value = '';
-    message.value = 'تم إرسال طلب الربط.';
+    message.value = L('تم إرسال طلب الربط.', 'Link request sent.');
     await loadData();
   } catch (error) {
     message.value =
       error.response?.data?.code ||
-      'تعذر إرسال الطلب.';
+    L('تعذر قبول الطلب.', 'Could not accept the request.');
   }
 }
 
@@ -46,7 +49,7 @@ async function approveGuardian(id) {
 
     await loadData();
   } catch {
-    message.value = 'تعذر قبول الطلب.';
+    message.value =L('تعذر قبول الطلب.', 'Could not accept the request.');
   }
 }
 
@@ -58,7 +61,7 @@ async function rejectGuardian(id) {
 
     await loadData();
   } catch {
-    message.value = 'تعذر رفض الطلب.';
+    message.value = L('تعذر رفض الطلب.', 'Could not decline the request.');
   }
 }
 
@@ -69,31 +72,31 @@ onMounted(loadData);
   <main class="guardian-page">
     <header>
       <span class="eyebrow">FAMILY CONNECTION</span>
-      <h1>ولي الأمر</h1>
+      <h1>{{ L('ولي الأمر', 'Guardian') }}</h1>
       <p>
-        إدارة ارتباط حسابك بحساب الأم أو الأب أو ولي أمرك.
+     {{L ('إدارة ارتباط حسابك بحساب الأم أو الأب أو ولي أمرك.', 'Manage the link between your account and your parent or guardian.') }}
       </p>
     </header>
 
     <section class="panel">
-      <h2>إرسال طلب ربط</h2>
+      <h2>{{ L('إرسال طلب ربط', 'Send a link request') }}</h2>
 
       <form @submit.prevent="requestGuardian">
         <input
           v-model="email"
           type="email"
-          placeholder="بريد ولي الأمر الإلكتروني"
+          placeholder="L('بريد ولي الأمر الإلكتروني', 'Guardian email')"
           required
         />
 
         <button type="submit">
-          إرسال الطلب
+          {{ L('إرسال طلب', 'Send request') }}
         </button>
       </form>
     </section>
 
     <section class="panel">
-      <h2>طلبات الموافقة</h2>
+      <h2>{{ L('طلبات الموافقة', 'Approval requests') }}</h2>
 
       <article
         v-for="request in requests"
@@ -106,21 +109,21 @@ onMounted(loadData);
         </div>
 
         <button @click="approveGuardian(request.id)">
-          موافقة
+          {{ L('موافقة', 'Approve') }}
         </button>
 
         <button @click="rejectGuardian(request.id)">
-          رفض
+     {{ L('رفض', 'Decline') }}
         </button>
       </article>
 
       <p v-if="requests.length === 0">
-        لا توجد طلبات معلقة.
+        {{ L('لا توجد طلبات معلقة.', 'No pending requests.') }}
       </p>
     </section>
 
     <section class="panel">
-      <h2>ولي الأمر المرتبط بحسابي</h2>
+      <h2>{{ L('ولي الأمر المرتبط بحسابي', 'My linked guardian') }}</h2>
 
       <article
         v-for="guardian in guardians"
@@ -130,12 +133,12 @@ onMounted(loadData);
         <div>
           <strong>{{ guardian.name }}</strong>
           <p>{{ guardian.email }}</p>
-          <span class="connected">مرتبط بحسابك ✓</span>
+          <span class="connected">{{ L('مرتبط بحسابك', 'Linked to your account') }} ✓</span>
         </div>
       </article>
 
       <p v-if="guardians.length === 0">
-        لم يتم ربط حساب ولي أمر حتى الآن.
+        {{  L('لم يتم ربط حساب ولي أمر حتى الآن.', 'No guardian account is linked yet.') }}
       </p>
     </section>
 

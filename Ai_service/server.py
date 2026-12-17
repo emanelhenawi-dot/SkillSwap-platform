@@ -279,9 +279,10 @@ class FileAnalyzeIn(BaseModel):
     file_path: str = Field(min_length=1, max_length=1000)
     title: str = Field(min_length=1, max_length=200)
     language: Literal["ar", "en"] = "ar"
-    transcript: Optional[str] = Field(default=None, max_length=50000)
-    duration_hint: Optional[float] = Field(default=None, ge=0, le=4 * 3600)
-    declared_duration_sec: Optional[float] = Field(default=None, ge=0, le=4 * 3600)
+        # بدون حد أقصى لطول الفيديو: النص ممكن يبقى طويل جدًا
+    transcript: Optional[str] = Field(default=None, max_length=5_000_000)
+    duration_hint: Optional[float] = Field(default=None, ge=0)
+    declared_duration_sec: Optional[float] = Field(default=None, ge=0)
 
 
 @api.post("/video/analyze")

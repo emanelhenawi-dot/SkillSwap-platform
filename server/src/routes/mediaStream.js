@@ -8,22 +8,22 @@ import { verifyMedia } from '../utils/mediaToken.js';
 import { UPLOAD_DIR } from '../utils/uploads.js';
 
 const router = Router();
-const MIME = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.pdf': 'application/pdf',
+const MIME = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.webm': 'video/webm', '.pdf': 'application/pdf',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
 
-// GET /api/media/:videoId/:kind?t=<token>   (kind = video | slides)
+// GET /api/media/:videoId/:kind?t=<token>   (kind = video | slides | thumb)
 router.get('/:id/:kind', async (req, res) => {
   try {
     const { id, kind } = req.params;
-    if (!mongoose.isValidObjectId(id) || !['video', 'slides'].includes(kind)) return res.sendStatus(404);
+    if (!mongoose.isValidObjectId(id) || !['video', 'slides', 'thumb'].includes(kind)) return res.sendStatus(404);
     let claim;
     try { claim = verifyMedia(String(req.query.t || '')); } catch { return res.sendStatus(401); }
     if (claim.v !== id || claim.k !== kind) return res.sendStatus(403);
 
-    const v = await Video.findById(id).select('+filePath +slidesPath');
-    const name = kind === 'video' ? v?.filePath : v?.slidesPath;
+    const v = await Video.findById(id).select('+filePath +slidesPath +thumbPath');
+    const name = kind === 'video' ? v?.filePath : kind === 'thumb' ? v?.thumbPath : v?.slidesPath;
     if (!name) return res.sendStatus(404);
-    const file = path.join(UPLOAD_DIR, path.basename(name));   // basename = حماية من path traversal
+    const file = path.join(UPLOAD_DIR, path.basename(name));
     let stat;
     try { stat = await fs.promises.stat(file); } catch { return res.sendStatus(404); }
 
@@ -33,7 +33,6 @@ router.get('/:id/:kind', async (req, res) => {
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
-      // helmet بيحط same-origin، ودي بتمنع الـ <video> من صفحة تانية (الكلاينت على بورت/دومين مختلف)
       'Cross-Origin-Resource-Policy': 'cross-origin',
     });
 

@@ -34,7 +34,7 @@ async function createOrder() {
 }
 
 function transactionLabel(type) {
-  const labels = { purchase: isAr.value ? 'شراء نقاط' : 'Credit purchase', creator_earn: isAr.value ? 'أرباح مبدع' : 'Creator earnings', spend: isAr.value ? 'استخدام نقاط' : 'Credits spent', refund: isAr.value ? 'استرداد' : 'Refund' };
+  const labels = { purchase: isAr.value ? 'شراء نقاط' : 'Credit purchase', creator_earn: isAr.value ? 'أرباح مبدع' : 'Creator earnings', spend: isAr.value ? 'استخدام نقاط' : 'Credits spent', refund: isAr.value ? 'استرداد' : 'Refund' ,live_hold: isAr.value ? 'حجز نقاط لايف' : 'Live session hold', live_refund: isAr.value ? 'استرداد حجز اللايف' : 'Live hold refund', live_earn: isAr.value ? 'أرباح جلسة لايف' : 'Live session earnings', penalty: isAr.value ? 'غرامة' : 'Penalty', signup_reward: isAr.value ? 'مكافأة أول دخول' : 'First login reward'};
   return labels[type] || type || (isAr.value ? 'معاملة' : 'Transaction');
 }
 onMounted(loadWallet);

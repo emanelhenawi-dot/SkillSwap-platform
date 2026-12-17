@@ -9,7 +9,8 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const VIDEO_EXT = ['.mp4', '.webm'];
 const SLIDES_EXT = ['.pdf', '.pptx'];
-export const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
+// مفيش حد أقصى لعدد ساعات الفيديو؛ الحد هنا على حجم الملف بس (الافتراضي 60 جيجا، وممكن تغييره بـ MAX_VIDEO_GB)
+export const MAX_VIDEO_BYTES = (Number(process.env.MAX_VIDEO_GB) > 0 ? Number(process.env.MAX_VIDEO_GB) : 60) * 1024 * 1024 * 1024;
 export const MAX_VIDEO_DURATION = Infinity;
 
 export const MAX_SLIDES_BYTES = 50 * 1024 * 1024;

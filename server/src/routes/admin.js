@@ -11,8 +11,13 @@ import PaymentOrder from '../models/PaymentOrder.js';
 import { credit } from '../utils/ledger.js';
 import { mediaUrl } from '../utils/mediaToken.js';
 import { processVideo, runInBackground } from '../utils/videoAnalysis.js';
+import WatchSession from '../models/WatchSession.js';
+import { restoreVideo, confirmNegative, refreshVideoRating, refundUploadFee } from '../utils/moderation.js';
 const router = Router();
 router.use(protect, allow('admin'));
+
+const FIRST_VIDEO_REWARD = 1;
+const DEFAULT_REWARD_BUDGET = 100;
 
 router.get('/overview', wrap(async (_req, res) => {
   const [users, parents, minors, pendingVideos, flaggedRatings, treasury] = await Promise.all([
@@ -25,6 +30,7 @@ router.get('/overview', wrap(async (_req, res) => {
   ]);
   res.json({ users, parents, minors, pendingVideos, flaggedRatings, treasury: treasury[0]?.total || 0 });
 }));
+
 router.get('/videos/:id/media', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   const v = await Video.findById(req.params.id).select('+filePath +slidesPath slidesName');
@@ -35,6 +41,7 @@ router.get('/videos/:id/media', wrap(async (req, res) => {
     slidesName: v.slidesName || null,
   });
 }));
+
 // ---- Review queue ----
 router.get('/videos', wrap(async (req, res) => {
   const status = ['pending', 'under_review', 'accepted', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
@@ -48,11 +55,33 @@ router.patch('/videos/:id', wrap(async (req, res) => {
   const video = await Video.findById(req.params.id);
   if (!video) return fail(res, 404, 'NOT_FOUND');
   if (req.body.status === 'accepted' && video.checkpoints.length < 2) return fail(res, 400, 'NO_QUIZ');
-    if (req.body.status === 'accepted' && (video.provider !== 'file' || !video.ownership?.confirmed)) return fail(res, 400, 'NOT_ELIGIBLE');
+  if (req.body.status === 'accepted' && (video.provider !== 'file' || !video.ownership?.confirmed)) return fail(res, 400, 'NOT_ELIGIBLE');
+  const wasAccepted = video.status === 'accepted';
+    const prevStatus = video.status;
   video.status = req.body.status;
   if (typeof req.body.note === 'string') video.reviewNote = req.body.note.trim().slice(0, 500);
   await video.save();
-  res.json({ ok: true });
+
+  // حافز أول فيديو مقبول للمبدع: نقطة واحدة مرة واحدة بس، من ميزانية الحوافز (FR11)
+  let reward = 0;
+  if (video.status === 'accepted' && !wasAccepted) {
+    const already = await Transaction.exists({ user: video.creator, type: 'first_video_reward' });
+    await Setting.updateOne({ key: 'rewardBudget' }, { $setOnInsert: { value: { remaining: DEFAULT_REWARD_BUDGET } } }, { upsert: true });
+    const budget = await Setting.findOneAndUpdate(
+      { key: 'rewardBudget', 'value.remaining': { $gte: FIRST_VIDEO_REWARD } },
+      { $inc: { 'value.remaining': -FIRST_VIDEO_REWARD } }
+    );
+    if (!already && budget) {
+      await credit(video.creator, FIRST_VIDEO_REWARD, 'first_video_reward', `First accepted video: ${video.title}`);
+      reward = FIRST_VIDEO_REWARD;
+    } else if (budget) {
+      await Setting.updateOne({ key: 'rewardBudget' }, { $inc: { 'value.remaining': FIRST_VIDEO_REWARD } });
+    }
+  }
+    // رفض فيديو لسه ما اتنشرش → رسوم الرفع بترجع للمبدع
+      let refunded = 0;
+        if (video.status === 'rejected' && prevStatus === 'pending') refunded = await refundUploadFee(video);
+          res.json({ ok: true, reward, refunded });
 }));
 
 router.post('/videos/:id/reanalyze', wrap(async (req, res) => {
@@ -64,12 +93,55 @@ router.post('/videos/:id/reanalyze', wrap(async (req, res) => {
   runInBackground(v._id);
   res.status(202).json({ started: true });
 }));
+
 router.post('/videos/:id/analyze', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   await processVideo(req.params.id);
   const v = await Video.findById(req.params.id).select('analysis');
   if (!v) return fail(res, 404, 'NOT_FOUND');
   res.json({ analysis: v.analysis });
+}));
+
+// ---- Under Review: فيديوهات متجمّد رصيدها بسبب تقييمات سلبية متتالية (FR14/FR15) ----
+router.get('/moderation/under-review', wrap(async (_req, res) => {
+  const videos = await Video.find({ status: 'under_review' }).populate('creator', 'name email heldPoints uploadSuspended confirmedNegatives').sort('-underReviewAt').limit(50).lean();
+  const out = [];
+  for (const v of videos) {
+    const ratings = await Rating.find({ video: v._id }).sort('-createdAt').limit(5).populate('student', 'name email').lean();
+    // بيانات المشاهدة والإجابات للمقيّمين عشان الأدمن يراجعها قبل القرار
+    const evidence = [];
+    for (const r of ratings) {
+      const ws = await WatchSession.findOne({ user: r.student?._id, video: v._id }).select('score startedAt completedAt answers').lean();
+      evidence.push({
+        ratingId: r._id, student: r.student, stars: r.stars, clarity: r.clarity, accuracy: r.accuracy, usefulness: r.usefulness,
+        comment: r.comment, flagged: r.flagged, flagReason: r.flagReason, at: r.createdAt,
+        watch: ws && {
+          score: ws.score, startedAt: ws.startedAt, completedAt: ws.completedAt,
+          answered: ws.answers?.length || 0, correct: (ws.answers || []).filter((a) => a.correct).length
+        }
+      });
+    }
+    out.push({
+      id: v._id, title: v.title, reason: v.underReviewReason, since: v.underReviewAt, frozenPoints: v.frozenPoints,
+      ratingAvg: v.ratingAvg, ratingCount: v.ratingCount, creator: v.creator, evidence
+    });
+  }
+  res.json({ videos: out });
+}));
+
+router.post('/moderation/:id/decision', wrap(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
+  const action = req.body?.action;
+  if (!['restore', 'confirm'].includes(action)) return fail(res, 400, 'INVALID_INPUT');
+  const video = await Video.findById(req.params.id);
+  if (!video || video.status !== 'under_review') return fail(res, 404, 'NOT_FOUND');
+  const note = String(req.body?.note || '').trim();
+  if (action === 'restore') {
+    const restored = await restoreVideo(video, note);
+    return res.json({ ok: true, restored });
+  }
+  const r = await confirmNegative(video, note);
+  res.json({ ok: true, ...r });
 }));
 
 // ---- Flagged ratings ----
@@ -79,19 +151,21 @@ router.get('/ratings/flagged', wrap(async (_req, res) => {
 }));
 
 router.post('/ratings/:id/resolve', wrap(async (req, res) => {
-  const { action, penalize } = req.body; // action: delete | dismiss
+  const { action, penalize } = req.body;
   const rating = await Rating.findById(req.params.id);
   if (!rating) return fail(res, 404, 'NOT_FOUND');
   if (action === 'delete') {
     if (penalize) {
       const s = await User.findById(rating.student);
       if (s) {
-        s.points = Math.max(0, s.points - 0.5); // عقوبة 0.5 نقطة (REQ-15)
+        s.points = Math.max(0, s.points - 0.5);
         await s.save();
         await Transaction.create({ user: s._id, type: 'penalty', amount: -0.5, note: 'Malicious rating' });
       }
     }
+        await refreshVideoRating(rating.video);
     await rating.deleteOne();
+    
   } else {
     rating.flagged = false;
     await rating.save();
@@ -121,15 +195,28 @@ const getEconomy = async () => (await Setting.findOne({ key: 'economy' }))?.valu
 router.get('/economy', wrap(async (_req, res) => res.json(await getEconomy())));
 
 router.put('/economy', wrap(async (req, res) => {
-  const { videoCost, creatorShare, treasuryShare } = Object.fromEntries(
+    const { videoCost, creatorShare, treasuryShare, uploadFee = DEFAULT_ECONOMY.uploadFee } = Object.fromEntries(
     Object.entries(req.body).map(([k, v]) => [k, Number(v)])
   );
-  if ([videoCost, creatorShare, treasuryShare].some((n) => !(n >= 0)) || Math.abs(creatorShare + treasuryShare - videoCost) > 1e-9) {
+  if ([videoCost, creatorShare, treasuryShare, uploadFee].some((n) => !(n >= 0)) || Math.abs(creatorShare + treasuryShare - videoCost) > 1e-9) {
     return fail(res, 400, 'INVALID_INPUT');
   }
-  const value = { videoCost, creatorShare, treasuryShare };
+  const value = { videoCost, creatorShare, treasuryShare, uploadFee };
   await Setting.findOneAndUpdate({ key: 'economy' }, { value }, { upsert: true });
   res.json(value);
+}));
+
+// ميزانية حوافز أول فيديو (FR11)
+router.get('/reward-budget', wrap(async (_req, res) => {
+  const s = await Setting.findOne({ key: 'rewardBudget' });
+  res.json({ remaining: s?.value?.remaining ?? DEFAULT_REWARD_BUDGET });
+}));
+
+router.put('/reward-budget', wrap(async (req, res) => {
+  const remaining = Number(req.body?.remaining);
+  if (!(remaining >= 0 && remaining <= 100000)) return fail(res, 400, 'INVALID_INPUT');
+  await Setting.findOneAndUpdate({ key: 'rewardBudget' }, { value: { remaining } }, { upsert: true });
+  res.json({ remaining });
 }));
 
 router.post('/simulate', wrap(async (req, res) => {

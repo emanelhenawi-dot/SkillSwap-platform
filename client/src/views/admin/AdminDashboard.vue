@@ -6,7 +6,8 @@ import ReviewQueuePanel from './ReviewQueuePanel.vue';
 import LivePanel from './LivePanel.vue';
 import PaymentsPanel from './PaymentsPanel.vue';
 import FraudLabPanel from './FraudLabPanel.vue';
-const tabs = ['overview', 'queue', 'live', 'payments', 'fraud', 'flagged', 'users', 'economy'];
+import UnderReviewPanel from './UnderReviewPanel.vue';
+const tabs = ['overview', 'queue', 'live', 'payments', 'fraud', 'flagged', 'review', 'users', 'economy'];
 const { t } = useI18n();
 
 const tab = ref('overview');
@@ -16,14 +17,14 @@ const videos = ref([]);
 const ratings = ref([]);
 const users = ref([]);
 const q = ref('');
-const eco = reactive({ videoCost: 1, creatorShare: 0.5, treasuryShare: 0.5 });
+const eco = reactive({ videoCost: 1, creatorShare: 0.5, treasuryShare: 0.5, uploadFee: 1 });
 const views = ref(1000);
 const sim = ref(null);
 const saved = ref(false);
 
 async function load() {
   if (tab.value === 'overview') stats.value = (await api.get('/admin/overview')).data;
-  
+
   if (tab.value === 'flagged') ratings.value = (await api.get('/admin/ratings/flagged')).data.ratings;
   if (tab.value === 'users') searchUsers();
   if (tab.value === 'economy') Object.assign(eco, (await api.get('/admin/economy')).data);
@@ -59,6 +60,9 @@ onMounted(load);
   <!-- Live sessions -->
   <LivePanel v-if="tab === 'live'" />
 
+  <!-- Under review (3 negative ratings) -->
+  <UnderReviewPanel v-if="tab === 'review'" />
+
   <!-- Flagged ratings -->
   <div v-if="tab === 'flagged'" class="card">
     <p v-if="!ratings.length" class="muted">{{ t('admin.empty') }}</p>
@@ -92,10 +96,11 @@ onMounted(load);
     <div class="card">
       <label>{{ t('admin.videoCost') }}</label><input v-model.number="eco.videoCost" type="number" step="0.1" min="0" />
       <label>{{ t('admin.creatorShare') }}</label><input v-model.number="eco.creatorShare" type="number" step="0.1" min="0" />
+            <label>{{ t('admin.uploadFee') }}</label><input v-model.number="eco.uploadFee" type="number" step="0.1" min="0" />
       <label>{{ t('admin.treasuryShare') }}</label><input v-model.number="eco.treasuryShare" type="number" step="0.1" min="0" />
       <button class="btn block" @click="saveEco">{{ t('admin.save') }}</button>
       <div v-if="saved" class="alert ok">{{ t('admin.saved') }}</div>
-        
+
     </div>
     <div class="card">
       <label>{{ t('admin.views') }}</label><input v-model.number="views" type="number" min="0" />

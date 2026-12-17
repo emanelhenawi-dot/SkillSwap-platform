@@ -58,6 +58,21 @@ const schema = new Schema({
   },
   guardianApprovals: { type: [guardianApprovalSchema], default: [] },
 
+  // موافقة الطرف التاني (اللي اتطلب منه اللايف) قبل ما الطلب يوصل للأدمن
+  // من غير default عشان الجلسات القديمة تفضل شغالة
+  peer: {
+    type: new Schema({
+      status: { type: String, enum: ['pending', 'approved', 'declined'], default: 'pending' },
+      at: Date
+    }, { _id: false }),
+    default: undefined
+  },
+
+  // حجز النقاط (3) من صاحب الطلب
+  holdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  holdPoints: { type: Number, default: 0 },
+  holdStatus: { type: String, enum: ['none', 'held', 'refunded', 'settled'], default: 'none' },
+
   startedAt: Date,
   endedAt: Date,
   endedBy: String,

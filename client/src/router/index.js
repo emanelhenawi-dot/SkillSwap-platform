@@ -44,7 +44,7 @@ const routes = [
   },
 
   {
-    
+
   path: '/account',
   component: () => import('../views/AccountView.vue'),
   meta: {
@@ -78,7 +78,7 @@ const routes = [
                                               roles: ['user']
                                                 }
                                                 },
-  
+
 
   {
     path: '/reset-password',
@@ -91,7 +91,7 @@ const routes = [
     component: () => import('../views/student/StudentHome.vue'),
     meta: { roles: ['user'] }
   },
-  
+
   {
     path: '/wallet',
     component: () => import('../views/student/WalletView.vue'),
@@ -119,6 +119,11 @@ const routes = [
   {
     path: '/videos/:id',
     component: () => import('../views/student/WatchView.vue'),
+    meta: { roles: ['user'] }
+  },
+  {
+    path: '/creator-dashboard',
+    component: () => import('../views/student/CreatorDashboardView.vue'),
     meta: { roles: ['user'] }
   },
   {

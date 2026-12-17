@@ -21,6 +21,8 @@ import aiRoutes from './src/routes/ai.js';
 import skillRequestRoutes from './src/routes/skillRequests.js';
 import paymentWebhookRoutes from './src/routes/paymentWebhooks.js';
 import fraudLabRoutes from './src/routes/fraudLab.js';
+import ratingRoutes from './src/routes/ratings.js';
+import creatorStatsRoutes from './src/routes/creatorStats.js';
 import mediaRoutes from './src/routes/mediaStream.js';
 import creatorRoutes from './src/routes/creators.js';
 import liveRoutes, { startLiveSweeper } from './src/routes/live.js';
@@ -31,8 +33,7 @@ const app = express();
 app.set('trust proxy', 1);
 import parentLinksRouter from './src/routes/parentLinks.js';
 
-app.use('/api/parent-links', parentLinksRouter) ;
-
+app.use('/api/parent-links', parentLinksRouter);
 
 // ==========================================
 // SECURITY
@@ -47,18 +48,15 @@ app.use(cors({
   credentials: true
 }));
 
-
 app.use(express.json({
   limit: '1mb'
 }));
-
 
 // ==========================================
 // HEALTH CHECK
 // ==========================================
 
 app.get('/api/health', (req, res) => {
-
   res.json({
     success: true,
     message: 'SkillSwap API is running',
@@ -66,30 +64,21 @@ app.get('/api/health', (req, res) => {
       ? 'connected'
       : 'disconnected'
   });
-
 });
-
 
 // ==========================================
 // RATE LIMITING
 // ==========================================
 
 const authLimiter = rateLimit({
-
   windowMs: 15 * 60 * 1000,
-
   max: 30,
-
   standardHeaders: true,
-
   legacyHeaders: false,
-
   message: {
     code: 'TOO_MANY_REQUESTS'
   }
-
 });
-
 
 // ==========================================
 // AUTHENTICATION
@@ -101,7 +90,6 @@ app.use(
   authRoutes
 );
 
-
 // ==========================================
 // ACCOUNT
 // ==========================================
@@ -111,7 +99,6 @@ app.use(
   accountRoutes
 );
 
-
 // ==========================================
 // PARENT
 // ==========================================
@@ -120,7 +107,6 @@ app.use(
   '/api/parent',
   parentRoutes
 );
-
 
 // ==========================================
 // STUDENT
@@ -144,7 +130,6 @@ app.use(
   adminRoutes
 );
 
-
 // ==========================================
 // WALLET
 // ==========================================
@@ -153,7 +138,6 @@ app.use(
   '/api/wallet',
   walletRoutes
 );
-
 
 // ==========================================
 // VIDEOS
@@ -164,7 +148,6 @@ app.use(
   videoRoutes
 );
 
-
 // ==========================================
 // AI
 // ==========================================
@@ -173,7 +156,6 @@ app.use(
   '/api/ai',
   aiRoutes
 );
-
 
 // ==========================================
 // SKILL REQUESTS
@@ -184,6 +166,8 @@ app.use(
   skillRequestRoutes
 );
 app.use('/api/creators', creatorRoutes);
+app.use('/api/ratings', ratingRoutes);
+app.use('/api/creator-stats', creatorStatsRoutes);
 app.use('/api/live', liveRoutes);
 app.use('/api/webhooks', paymentWebhookRoutes);
 
@@ -194,20 +178,16 @@ app.get('/', (req, res) => res.json({ success: true, message: 'API is working' }
 // ==========================================
 
 app.use((req, res) => {
-
   res.status(404).json({
     code: 'ROUTE_NOT_FOUND'
   });
-
 });
-
 
 // ==========================================
 // GLOBAL ERROR HANDLER
 // ==========================================
 
 app.use((err, req, res, next) => {
-
   console.error('SERVER ERROR:', err);
 
   if (res.headersSent) {
@@ -215,34 +195,24 @@ app.use((err, req, res, next) => {
   }
 
   res.status(err.status || 500).json({
-
     success: false,
-
     code: err.code || 'SERVER_ERROR'
-
   });
-
 });
-
 
 // ==========================================
 // ADMIN SEED
 // ==========================================
 
 async function seedAdmin() {
-
   const email = process.env.ADMIN_EMAIL;
-
   const password = process.env.ADMIN_PASSWORD;
 
   if (!email || !password) {
-
     console.warn(
       'Admin credentials not configured.'
     );
-
     return;
-
   }
 
   const existing = await User.findOne({
@@ -254,29 +224,21 @@ async function seedAdmin() {
   }
 
   const admin = await User.create({
-
     name: 'SkillSwap Administrator',
-
     email: email.toLowerCase(),
-
     role: 'admin',
-
     emailVerified: true,
-
     passwordHash: await bcrypt.hash(
       password,
       12
     )
-
   });
 
   console.log(
     'Admin created:',
     admin.email
   );
-
 }
-
 
 // ==========================================
 // DATABASE + SERVER START
@@ -293,7 +255,6 @@ async function connectDb() {
       await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10_000 });
       return;
     } catch (e) {
-      // غالباً: Atlas > Network Access مش فاتح 0.0.0.0/0
       console.error(`MongoDB connect failed (attempt ${i}):`, e.message);
       await new Promise((ok) => setTimeout(ok, Math.min(30_000, i * 3000)));
     }
@@ -301,11 +262,10 @@ async function connectDb() {
 }
 
 async function startServer() {
-  // نقص الإعدادات خطأ حقيقي، لكن فشل الاتصال المؤقت ما يقفلش السيرفر
   if (!process.env.MONGO_URI) throw new Error('MONGO_URI is missing');
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is missing');
 
-    const PORT = process.env.PORT || 5000;
+  const PORT = process.env.PORT || 5000;
   const server = app.listen(PORT, () => console.log(`SkillSwap API running on http://localhost:${PORT}`));
   server.setTimeout(0);
   server.keepAliveTimeout = 65_000;
@@ -326,7 +286,7 @@ async function startServer() {
   await recoverStuckAnalyses().catch((e) => console.error('recoverStuckAnalyses:', e.message));
   const sweep = () => chunks.sweep().then((n) => n && console.log(`Removed ${n} abandoned upload parts`)).catch(() => {});
   sweep();
-    setInterval(sweep, 60 * 60 * 1000).unref();
+  setInterval(sweep, 60 * 60 * 1000).unref();
   await recoverLiveAnalyses().catch((e) => console.error('recoverLiveAnalyses:', e.message));
   startLiveSweeper();
 }

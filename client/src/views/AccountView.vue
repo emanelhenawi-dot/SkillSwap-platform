@@ -133,7 +133,7 @@ onMounted(async () => {
     if (data.value.profile.avatarAvailable) {
         await loadAvatar();
         }
-    
+
   } catch (e) { msg.error = errText(e); }
 });
 
@@ -263,35 +263,35 @@ async function changePassword() {
 
   <span class="eyebrow">PERSONALIZED AI LEARNING</span>
 
-  <h2>My Learning Profile</h2>
+  <h2>{{ L('ملفي التعليمي', 'My Learning Profile') }}</h2>
 
-  <label>أهدافي التعليمية</label>
+  <label>{{ L('أهدافي التعليمية', 'My learning goals') }}</label>
   <input v-model="learningProfile.goals"
     placeholder="Frontend, Python, AI" />
 
-  <label>اهتماماتي</label>
+  <label>{{ L('اهتماماتي', 'My interests') }}</label>
   <input v-model="learningProfile.interests"
     placeholder="Web Development, Mathematics" />
 
-  <label>المهارات التي أستطيع تدريسها</label>
+  <label>{{ L('المهارات التي أستطيع تدريسها', 'Skills I can teach') }}</label>
   <input v-model="learningProfile.skillsOffered"
     placeholder="HTML, CSS, JavaScript" />
 
-  <label>المهارات التي أريد تعلمها</label>
+  <label>{{ L('المهارات التي أريد تعلمها', 'Skills I want to learn') }}</label>
   <input v-model="learningProfile.skillsWanted"
     placeholder="Python, Machine Learning" />
 
-  <label>مستواي الحالي</label>
+  <label>{{ L('مستواي الحالي', 'My current level') }}</label>
 
   <select v-model="learningProfile.currentLevel">
-    <option value="beginner">Beginner</option>
-    <option value="intermediate">Intermediate</option>
-    <option value="advanced">Advanced</option>
+    <option value="beginner">{{ L('مبتدئ', 'Beginner') }}</option>
+    <option value="intermediate">{{ L('متوسط', 'Intermediate') }}</option>
+    <option value="advanced">{{ L('متقدم', 'Advanced') }}</option>
   </select>
 
   <button class="btn block"
     @click="saveLearningProfile">
-    حفظ ملفي التعليمي
+    {{ L('حفظ ملفي التعليمي', 'Save my learning profile') }}
   </button>
 
   <p>{{ profileMessage }}</p>

@@ -1,7 +1,12 @@
 import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
-
+// رابط إعادة تعيين كلمة المرور (بنخزّن hash بس مش التوكن نفسه)
+const passwordResetSchema = new Schema({
+  hash: String,
+  expiresAt: Date,
+  sentAt: Date
+}, { _id: false });
 const emailCodeSchema = new Schema({
   hash: String,
   expiresAt: Date,
@@ -32,15 +37,15 @@ const userSchema = new Schema(
 
     phone: String,
     avatarPath: {
-  type: String,
-  default: null,
-  select: false
-},
+      type: String,
+      default: null,
+      select: false
+    },
 
-signupRewardGranted: {
-  type: Boolean,
-  default: false
-},
+    signupRewardGranted: {
+      type: Boolean,
+      default: false
+    },
 
     nationalId: {
       type: String,
@@ -75,6 +80,10 @@ signupRewardGranted: {
       default: undefined
     },
 
+    passwordReset: {
+      type: passwordResetSchema,
+      default: undefined
+    },
     guardian: {
       email: String,
       phone: String,
@@ -102,42 +111,58 @@ signupRewardGranted: {
       min: 0
     },
 
-learningProfile: {
-  goals: {
-    type: [String],
-    default: []
-  },
+    learningProfile: {
+      goals: {
+        type: [String],
+        default: []
+      },
 
-  interests: {
-    type: [String],
-    default: []
-  },
+      interests: {
+        type: [String],
+        default: []
+      },
 
-  skillsOffered: {
-    type: [String],
-    default: []
-  },
+      skillsOffered: {
+        type: [String],
+        default: []
+      },
 
-  skillsWanted: {
-    type: [String],
-    default: []
-  },
+      skillsWanted: {
+        type: [String],
+        default: []
+      },
 
-  currentLevel: {
-    type: String,
-    enum: [
-      'beginner',
-      'intermediate',
-      'advanced'
-    ],
-    default: 'beginner'
-  }
-},
-
+      currentLevel: {
+        type: String,
+        enum: [
+          'beginner',
+          'intermediate',
+          'advanced'
+        ],
+        default: 'beginner'
+      }
+    },
 
     frozen: {
       type: Boolean,
       default: false
+    },
+
+    // رصيد مجمّد مؤقتًا بسبب مراجعة تقييمات سلبية (FR14)
+    heldPoints: {
+      type: Number,
+      default: 0
+    },
+
+    // إيقاف رفع الفيديوهات بعد تأكيد الأدمن لتقييمات سلبية متكررة (FR27)
+    uploadSuspended: {
+      type: Boolean,
+      default: false
+    },
+
+    confirmedNegatives: {
+      type: Number,
+      default: 0
     }
   },
   {
@@ -157,6 +182,8 @@ userSchema.methods.toPublic = function () {
     isMinor: this.isMinor,
     emailVerified: this.emailVerified,
     points: this.points,
+    heldPoints: this.heldPoints,
+    uploadSuspended: this.uploadSuspended,
     frozen: this.frozen
   };
 

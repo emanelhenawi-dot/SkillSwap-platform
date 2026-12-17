@@ -127,7 +127,43 @@ export function verifyCodeEmail({ to, code }) {
   };
 
 }
+export function resetPasswordEmail({ to, link }) {
 
+  return {
+
+    to,
+
+    subject: 'SkillSwap | Reset your password',
+
+    html: wrapHtml(`
+
+      <h3>Reset your password</h3>
+
+      <p>We received a request to reset your SkillSwap password. This link is valid for 30 minutes.</p>
+
+      <p>
+        <a href="${link}" style="
+          display:inline-block;
+          background:#4338ca;
+          color:#fff;
+          padding:12px 22px;
+          border-radius:8px;
+          text-decoration:none;
+        ">Choose a new password</a>
+      </p>
+
+      <p>If you did not ask for this, you can ignore this email.</p>
+
+      <p dir="rtl">
+        وصلنا طلب لإعادة تعيين كلمة مرور حسابك على SkillSwap. الرابط صالح لمدة 30 دقيقة.
+        لو ما طلبتش ده، تجاهل الرسالة.
+      </p>
+
+    `)
+
+  };
+
+}
 
 export function guardianEmail({
   to,
