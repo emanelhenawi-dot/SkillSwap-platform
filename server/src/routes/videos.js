@@ -32,6 +32,8 @@ import { videoCostFor, splitCost } from '../utils/economy.js';
 import { ensureThumbnail } from '../utils/thumbnail.js';
 import { probeDuration } from '../utils/duration.js';
 import { uploadFeeFor, getEconomy as getEco } from '../utils/economy.js';
+import ParentLink from '../models/ParentLink.js';
+
 const router = Router();
 router.use(protect, allow('user'));
 
@@ -75,7 +77,6 @@ async function ensurePlan(video, session) {
   return upd || (await WatchSession.findById(session._id));
 }
 
-import ParentLink from '../models/ParentLink.js';
 function calculateAge(birthDate) {
   const b = new Date(birthDate);
   const n = new Date();
@@ -84,6 +85,7 @@ function calculateAge(birthDate) {
   if (m < 0 || (m === 0 && n.getDate() < b.getDate())) age--;
   return age;
 }
+
 async function hasGuardianApproval(studentId) {
   const student = await User.findById(studentId)
     .select('birthDate');
@@ -101,6 +103,7 @@ async function hasGuardianApproval(studentId) {
     studentApprovedAt: { $ne: null }
   });
 }
+
 function viewOf(video, session, isOwner, uid) {
   const unlocked = isOwner || !!session?.startedAt;
   const eco = viewOf.eco || DEFAULT_ECONOMY;
@@ -199,7 +202,6 @@ router.get('/', wrap(async (req, res) => {
       id: v._id,
       cost: videoCostFor(v, eco),
       thumbUrl: v.thumbPath ? mediaUrl(v._id, 'thumb', req.user._id) : null,
-      ratingAvg:v.ratingAvg||0,ratingCount: v.ratingCount||0,
       title: v.title,
       description: (v.description || '').slice(0, 160),
       durationSec: v.durationSec,
@@ -210,11 +212,13 @@ router.get('/', wrap(async (req, res) => {
     }))
   });
 }));
+
 // رسوم رفع الساعة الواحدة (بتظهر للمبدع في صفحة الرفع)
 router.get('/upload-fee', wrap(async (_req, res) => {
   const eco = await getEco();
-  res.json({ perHour: uploadFeeFor(3600, eco), minSec: MIN_UPLOAD_SEC });
+  res.json({ perHour: 0, minSec: MIN_UPLOAD_SEC });
 }));
+
 router.put('/chunk', wrap(async (req, res) => {
   if (req.user.uploadSuspended) return fail(res, 403, 'UPLOAD_SUSPENDED');
   const { uploadId, index, chunkSize, ext } = req.query;
@@ -268,8 +272,7 @@ router.post('/', (req, res, next) => upload(req, res, (err) => {
   if (!durationSec) { removeFiles([vf, sf]); return fail(res, 400, 'DURATION_UNKNOWN'); }
   if (durationSec < MIN_UPLOAD_SEC) { removeFiles([vf, sf]); return fail(res, 400, 'DURATION_OUT_OF_RANGE'); }
 
-  // رسوم الرفع: نقطة لكل ساعة كاملة، بتتخصم من المبدع وبتروح للخزنة (وبترجع لو الفيديو اترفض قبل النشر)
-  const uploadFee = uploadFeeFor(durationSec, await getEco());
+  const uploadFee = 0; // مفيش خصم وقت الرفع: المبدع بياخد نقطة لما الأدمن يقبل الفيديو
   if (uploadFee > 0) {
     const paid = await debit(req.user._id, uploadFee, 'upload_fee', `Upload fee: ${String(title).trim().slice(0, 100)}`);
     if (!paid) { removeFiles([vf, sf]); return fail(res, 402, 'INSUFFICIENT_CREDITS'); }
@@ -308,7 +311,7 @@ router.post('/', (req, res, next) => upload(req, res, (err) => {
   // إشعار ولي الأمر برفع فيديو جديد من الابن (القاصر)
   if (req.user.isMinor) await notifyParents(req.user, 'child_posted', { title: video.title.slice(0, 100) }).catch(() => {});
   res.status(201).json({ id: video._id });
- }));
+}));
 
 router.post('/:id/analyze', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');

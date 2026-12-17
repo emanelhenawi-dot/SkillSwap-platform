@@ -50,7 +50,7 @@ const post = (path, body, timeoutMs, retries) => request('POST', path, body, tim
 const get = (path, timeoutMs, retries) => request('GET', path, undefined, timeoutMs, retries);
 
 export const aiChat = (body) => post('/chat', body, 60_000);
-export const aiGenerateQuiz = (body) => post('/quiz/generate', body, 5*120_000);
+export const aiGenerateQuiz = (body) => post('/quiz/generate', body, 5 * 120_000, 0);
 export const aiInterpretSearch = (body) => post('/search/interpret', body, 30_000);
 // تحليل الفيديو (تحميل صوت + تفريغ) ممكن ياخد دقايق، من غير retry عشان ما يتكررش الشغل
 export const aiAnalyzeVideo = (body) => post('/video/analyze', body, 90 * 60_000, 0);

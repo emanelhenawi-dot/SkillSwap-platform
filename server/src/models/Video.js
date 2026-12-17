@@ -157,7 +157,7 @@ const videoSchema = new Schema({
     enum: ['ar', 'en'],
     default: 'ar'
   },
-
+  acceptRewardGranted: { type: Boolean, default: false },
   transcript: {
     type: String,
     select: false

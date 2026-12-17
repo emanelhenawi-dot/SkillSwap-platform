@@ -10,7 +10,7 @@ import mongoose from 'mongoose';
 import PaymentOrder from '../models/PaymentOrder.js';
 import { credit } from '../utils/ledger.js';
 import { mediaUrl } from '../utils/mediaToken.js';
-import { processVideo, runInBackground } from '../utils/videoAnalysis.js';
+import { processVideo, runInBackground, ensureQuestions } from '../utils/videoAnalysis.js';
 import WatchSession from '../models/WatchSession.js';
 import { restoreVideo, confirmNegative, refreshVideoRating, refundUploadFee } from '../utils/moderation.js';
 const router = Router();
@@ -52,38 +52,42 @@ router.get('/videos', wrap(async (req, res) => {
 router.patch('/videos/:id', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   if (!['accepted', 'rejected', 'under_review'].includes(req.body.status)) return fail(res, 400, 'INVALID_INPUT');
+    // لو الأدمن بيقبل فيديو ما فيهوش سؤالين، بنولّد الأسئلة بالـ AI الأول
+  if (req.body.status === 'accepted') {
+    const pre = await Video.findById(req.params.id).select('checkpoints');
+    if (!pre) return fail(res, 404, 'NOT_FOUND');
+    if (pre.checkpoints.length < 2) {
+      const r = await ensureQuestions(pre._id);
+      if (r.count < 2) return res.status(400).json({ code: 'NO_QUIZ', detail: r.error || null });
+    }
+  }
   const video = await Video.findById(req.params.id);
   if (!video) return fail(res, 404, 'NOT_FOUND');
-  if (req.body.status === 'accepted' && video.checkpoints.length < 2) return fail(res, 400, 'NO_QUIZ');
+
   if (req.body.status === 'accepted' && (video.provider !== 'file' || !video.ownership?.confirmed)) return fail(res, 400, 'NOT_ELIGIBLE');
   const wasAccepted = video.status === 'accepted';
-    const prevStatus = video.status;
+  const prevStatus = video.status;
   video.status = req.body.status;
   if (typeof req.body.note === 'string') video.reviewNote = req.body.note.trim().slice(0, 500);
   await video.save();
-
-  // حافز أول فيديو مقبول للمبدع: نقطة واحدة مرة واحدة بس، من ميزانية الحوافز (FR11)
+  // مكافأة قبول الفيديو: نقطة للمبدع عن كل فيديو بيتقبل (مرة واحدة لكل فيديو)، من ميزانية الحوافز
   let reward = 0;
   if (video.status === 'accepted' && !wasAccepted) {
-    const already = await Transaction.exists({ user: video.creator, type: 'first_video_reward' });
     await Setting.updateOne({ key: 'rewardBudget' }, { $setOnInsert: { value: { remaining: DEFAULT_REWARD_BUDGET } } }, { upsert: true });
-    const budget = await Setting.findOneAndUpdate(
-      { key: 'rewardBudget', 'value.remaining': { $gte: FIRST_VIDEO_REWARD } },
-      { $inc: { 'value.remaining': -FIRST_VIDEO_REWARD } }
-    );
-    if (!already && budget) {
-      await credit(video.creator, FIRST_VIDEO_REWARD, 'first_video_reward', `First accepted video: ${video.title}`);
-      reward = FIRST_VIDEO_REWARD;
-    } else if (budget) {
-      await Setting.updateOne({ key: 'rewardBudget' }, { $inc: { 'value.remaining': FIRST_VIDEO_REWARD } });
+    const claimed = await Video.findOneAndUpdate({ _id: video._id, acceptRewardGranted: { $ne: true } }, { $set: { acceptRewardGranted: true } });
+    if (claimed) {
+      const budget = await Setting.findOneAndUpdate(
+        { key: 'rewardBudget', 'value.remaining': { $gte: FIRST_VIDEO_REWARD } },
+        { $inc: { 'value.remaining': -FIRST_VIDEO_REWARD } }
+      );
+      if (budget) {
+        await credit(video.creator, FIRST_VIDEO_REWARD, 'first_video_reward', `Video accepted: ${video.title}`);
+        reward = FIRST_VIDEO_REWARD;
+      } else {
+        await Video.updateOne({ _id: video._id }, { $set: { acceptRewardGranted: false } }); // الميزانية خلصت
+      }
     }
-  }
-    // رفض فيديو لسه ما اتنشرش → رسوم الرفع بترجع للمبدع
-      let refunded = 0;
-        if (video.status === 'rejected' && prevStatus === 'pending') refunded = await refundUploadFee(video);
-          res.json({ ok: true, reward, refunded });
-}));
-
+}}));
 router.post('/videos/:id/reanalyze', wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'NOT_FOUND');
   const v = await Video.findById(req.params.id).select('status analysis');

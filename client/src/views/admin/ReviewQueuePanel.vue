@@ -51,7 +51,7 @@ const verdictClass = (v) => ({ ok: 'approved', check: 'pending', poor: 'rejected
 const emptyText = (v) => ({ ok: L('فيديو مفيد', 'Useful video'), low_value: L('قيمة ضعيفة', 'Low value'), empty: L('فاضي / بيضيّع وقت', 'Empty / wastes time') }[v] || '');
 const emptyClass = (v) => ({ ok: 'approved', low_value: 'pending', empty: 'rejected' }[v] || '');
 const ERR = {
-  NO_QUIZ: ['لا يمكن القبول قبل وجود سؤالين على الأقل. أعد توليد الأسئلة أو راجع النص.', 'Cannot accept before at least 2 questions exist.'],
+    NO_QUIZ: ['الـ AI ماقدرش يولّد أسئلة للفيديو ده (راجعي aiNotes أو لوج خدمة الـ AI). ممكن المبدع يضيف أسئلته بنفسه.', 'The AI could not generate questions for this video (check aiNotes / the AI service log). The creator can add their own.'],
 };
 
 async function load() {
@@ -61,7 +61,7 @@ async function load() {
 }
 async function decide(v, next) {
   busy.value = v._id; error.value = '';
-  try { await api.patch(`/admin/videos/${v._id}`, { status: next, note: notes.value[v._id] || '' }); await load(); }
+  try { await api.patch(`/admin/videos/${v._id}`, { status: next, note: notes.value[v._id] || '' }, { timeout: 15 * 60_000 }); await load(); }
   catch (e) { const c = errCode(e); error.value = ERR[c] ? L(...ERR[c]) : c; }
   finally { busy.value = ''; }
 }

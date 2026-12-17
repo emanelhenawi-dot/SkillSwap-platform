@@ -218,12 +218,9 @@ def clean(q: dict) -> Optional[dict]:
     random.shuffle(opts)
     return {"question": question[:300], "options": [o[:200] for o in opts],
             "correct_index": opts.index(correct), "explanation": explanation[:400]}
-
-def make_questions(title: str, language: str, text: str, n: int) -> list:
+def make_questions(title: str, language: str, text: str, n: int = 2) -> list:
     """n أسئلة مختلفة لنفس الجزء (بنك أسئلة: كل طالب هياخد اختيار مختلف منها)."""
-    if n <= 1:
-        q = make_questions(title, language, text)
-        return [q] if q else []
+    n = max(1, n)
     lang = "Arabic" if language == "ar" else "English"
     prompt = f"""Write {n} DIFFERENT multiple-choice comprehension questions for a student who just watched this part of a video titled "{title}".
 Write in {lang}. Rules:
@@ -237,12 +234,17 @@ EXCERPT:
 <<<
 {text}
 >>>"""
-    for attempt in range(3):
+    last_err = None
+    for attempt in range(6):
         try:
-            data = call_json(prompt, max_tokens=3000)
+            data = call_json(prompt, max_tokens=2000)
         except Exception as e:
-            print("quiz error:", repr(e)[:200])
-            time.sleep(2 * (attempt + 1))
+            last_err = e
+            print("quiz error:", repr(e)[:300])
+            # Groq بيقول "try again in X s": نستنى المدة دي بالظبط بدل رقم ثابت
+            m = re.search(r"try again in ([\d.]+)\s*(ms|s)", str(e))
+            wait = (float(m.group(1)) / (1000 if m.group(2) == "ms" else 1) + 1.5) if m else 3 * (attempt + 1)
+            time.sleep(min(wait, 30))
             continue
         out, seen = [], set()
         for raw in ((data or {}).get("questions") or []):
@@ -252,16 +254,27 @@ EXCERPT:
                 out.append(c)
         if out:
             return out[:n]
-    q = make_questions(title, language, text)
-    return [q] if q else []
+    if last_err:
+        raise last_err
+    return []
 
 
 @api.post("/quiz/generate")
 def quiz_generate(body: QuizIn, x_api_key: Optional[str] = Header(default=None)):
     check_key(x_api_key)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda ch: make_questions(body.title, body.language, ch.text, body.per_chunk), body.chunks))
-    questions = [{"chunk": ch.index, **q} for ch, qs in zip(body.chunks, results) for q in qs]
+
+    def one(ch):
+        try:
+            return make_questions(body.title, body.language, ch.text, body.per_chunk), None
+        except Exception as e:
+            return [], e
+
+    with ThreadPoolExecutor(max_workers=int(os.getenv("QUIZ_PARALLEL", "2"))) as pool:
+        results = list(pool.map(one, body.chunks))
+    questions = [{"chunk": ch.index, **q} for ch, (qs, _) in zip(body.chunks, results) for q in qs]
+    if not questions:
+        errs = [str(e)[:200] for _, e in results if e]
+        raise HTTPException(status_code=502, detail="Quiz generation failed: " + (errs[0] if errs else "the model returned no valid questions"))
     return {"questions": questions}
 
 @api.delete("/session/{session_id}")

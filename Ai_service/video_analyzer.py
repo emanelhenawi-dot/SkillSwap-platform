@@ -49,18 +49,29 @@ def upload_root() -> str:
     if not root:
         raise AnalysisError("BAD_PATH", "UPLOAD_ROOT is not configured on the AI service")
     return os.path.realpath(root)
+def _inside(real: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([real, root]) == root
+    except ValueError:
+        return False
 
 
 def assert_local_upload(path: str) -> str:
     root = upload_root()
     real = os.path.realpath(path)
-    try:
-        inside = os.path.commonpath([real, root]) == root
-    except ValueError:
-        inside = False
-    if not inside or not os.path.isfile(real):
-        raise AnalysisError("BAD_PATH", "File is not inside the upload folder")
-    return real
+    if _inside(real, root) and os.path.isfile(real):
+        return real
+    # لو مسار Node غير مسار الـ AI (مسار نسبي/مطلق مختلف، أو الفولدر متركّب في مكان تاني)،
+    # بناخد اسم الملف بس (basename) ونبحث عنه جوه UPLOAD_ROOT. ده آمن لإن الاسم بس هو اللي بيتاخد.
+    alt = os.path.realpath(os.path.join(root, os.path.basename(path)))
+    if _inside(alt, root) and os.path.isfile(alt):
+        return alt
+    raise AnalysisError(
+        "BAD_PATH",
+        f"File not found in the upload folder. AI service UPLOAD_ROOT={root} ; "
+        f"file name={os.path.basename(path)!r} ; exists={os.path.isfile(alt)}. "
+        "Make UPLOAD_ROOT point to the same folder as the Node server's UPLOAD_DIR (same machine).",
+    )
 
 
 def probe_duration(src: str) -> float:

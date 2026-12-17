@@ -178,7 +178,7 @@ async function submit() {
         <label>{{ L('ملف الفيديو (mp4 أو webm)', 'Video file (mp4 or webm)') }}</label>
         <input type="file" accept=".mp4,.webm,video/mp4,video/webm" @change="pickVideo" required />
         <p v-if="videoFile" class="muted tiny">{{ videoFile.name }} · {{ (videoFile.size / 1048576).toFixed(1) }}MB · {{ L('المدة', 'Length') }}: <b>{{ fmtDuration(duration) }}</b></p>
-        <p v-if="estFee !== null" class="muted tiny">{{ L(`رسوم الرفع: ${estFee} نقطة (نقطة عن كل ساعة كاملة من الفيديو). بتتردلك لو الفيديو اترفض قبل النشر.`, `Upload fee: ${estFee} points (1 point per full video hour). Refunded if the video is rejected before publishing.`) }}</p>
+        <p class="muted tiny">{{ L('الرفع مجاني. هتاخدي نقطة لما الأدمن يقبل الفيديو.', 'Uploading is free. You earn a point when the admin accepts the video.') }}</p>
         <label>{{ L('ملف السلايدز بتاعك (PDF أو PPTX) — إجباري', 'Your slides (PDF or PPTX) — required') }}</label>
         <input type="file" accept=".pdf,.pptx" @change="pickSlides" required />
 

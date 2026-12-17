@@ -134,6 +134,31 @@ export async function processVideo(videoId, { throwTransient = false } = {}) {
   }
   return video.checkpoints.length;
 }
+// بيتأكد إن الفيديو فيه سؤالين على الأقل: لو ناقص بيولّدهم بالـ AI (من غير ما يعيد تحليل الفيديو لو النص موجود)
+export async function ensureQuestions(videoId, min = 2) {
+  const video = await Video.findById(videoId).select('+transcript +filePath');
+  if (!video) return { count: 0, error: 'NOT_FOUND' };
+  if (video.checkpoints.length >= min) return { count: video.checkpoints.length, error: null };
+
+  if (!video.transcript) {
+    await processVideo(videoId);
+    const v = await Video.findById(videoId).select('aiNotes checkpoints');
+    const count = v?.checkpoints.length || 0;
+    return { count, error: count >= min ? null : (v?.aiNotes || 'AI analysis failed') };
+  }
+  try {
+    const mine = video.checkpoints.filter((c) => c.source === 'creator');
+    const generated = await buildCheckpoints(video);
+    video.checkpoints = [...mine, ...generated];
+    video.aiNotes = 'Questions generated';
+    await video.save();
+    return { count: video.checkpoints.length, error: video.checkpoints.length >= min ? null : 'AI returned too few valid questions' };
+  } catch (e) {
+    video.aiNotes = 'Quiz generation failed: ' + errText(e);
+    await video.save();
+    return { count: video.checkpoints.length, error: errText(e) };
+  }
+}
 
 // ---------- طابور التحليل ----------
 const CONCURRENCY = Number(process.env.ANALYSIS_CONCURRENCY || 2);
